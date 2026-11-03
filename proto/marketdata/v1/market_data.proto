@@ -1,0 +1,14 @@
+syntax = "proto3";
+
+package marketdata.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/kungpaugasol/apex-stream/internal/marketdata/v1;marketdatav1";
+
+message Trade {
+  string symbol = 1;
+  double price = 2;
+  int64 quantity = 3;
+  google.protobuf.Timestamp timestamp = 4;
+}
