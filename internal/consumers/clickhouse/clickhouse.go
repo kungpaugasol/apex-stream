@@ -1,0 +1,163 @@
+// Package clickhouse provides a ClickHouse-backed consumer.TradeWriter.
+package clickhouse
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"time"
+
+	ch "github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+	"github.com/kungpaugasol/apex-stream/internal/consumers"
+	marketdatav1 "github.com/kungpaugasol/apex-stream/internal/marketdata/v1"
+)
+
+const (
+	defaultTable = "trades"
+	schema       = "(" +
+		"symbol LowCardinality(String), " +
+		"price Float64, " +
+		"quantity Int64, " +
+		"timestamp DateTime64(9, 'UTC')" +
+		") ENGINE = MergeTree ORDER BY (symbol, timestamp)"
+)
+
+var tablePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$`)
+
+// Config configures the ClickHouse writer.
+type Config struct {
+	DSN   string
+	Table string
+
+	// Connection pool settings. Zero values keep the driver defaults.
+	MaxOpenConns    int
+	MaxIdleConns    int
+	ConnMaxLifetime time.Duration
+	DialTimeout     time.Duration
+}
+
+// Writer batches trades into ClickHouse inserts.
+type Writer struct {
+	conn  driver.Conn
+	table string
+}
+
+var _ consumers.TradeWriter = (*Writer)(nil)
+var _ consumers.BatchTradeWriter = (*Writer)(nil)
+
+// NewWriter opens a ClickHouse connection from cfg. It does not ping the
+// server; call Ping or EnsureSchema before writing.
+func NewWriter(cfg Config) (*Writer, error) {
+	if cfg.DSN == "" {
+		return nil, errors.New("clickhouse: no DSN configured")
+	}
+	table := cfg.Table
+	if table == "" {
+		table = defaultTable
+	}
+	if !tablePattern.MatchString(table) {
+		return nil, fmt.Errorf("clickhouse: invalid table %q", table)
+	}
+
+	opts, err := ch.ParseDSN(cfg.DSN)
+	if err != nil {
+		return nil, fmt.Errorf("clickhouse: parse DSN: %w", err)
+	}
+	applyPoolOptions(opts, cfg)
+	conn, err := ch.Open(opts)
+	if err != nil {
+		return nil, fmt.Errorf("clickhouse: open: %w", err)
+	}
+	return NewWriterWithConn(conn, table), nil
+}
+
+// applyPoolOptions overrides the DSN-derived connection pool settings with any
+// values configured explicitly. Zero values leave the driver defaults intact.
+func applyPoolOptions(opts *ch.Options, cfg Config) {
+	if cfg.MaxOpenConns > 0 {
+		opts.MaxOpenConns = cfg.MaxOpenConns
+	}
+	if cfg.MaxIdleConns > 0 {
+		opts.MaxIdleConns = cfg.MaxIdleConns
+	}
+	if cfg.ConnMaxLifetime > 0 {
+		opts.ConnMaxLifetime = cfg.ConnMaxLifetime
+	}
+	if cfg.DialTimeout > 0 {
+		opts.DialTimeout = cfg.DialTimeout
+	}
+}
+
+// NewWriterWithConn builds a Writer around an existing connection. The caller
+// owns the connection when using this constructor.
+func NewWriterWithConn(conn driver.Conn, table string) *Writer {
+	if table == "" {
+		table = defaultTable
+	}
+	return &Writer{conn: conn, table: table}
+}
+
+// EnsureSchema creates the trades table if it does not exist.
+func (w *Writer) EnsureSchema(ctx context.Context) error {
+	query := "CREATE TABLE IF NOT EXISTS " + w.table + " " + schema
+	if err := w.conn.Exec(ctx, query); err != nil {
+		return fmt.Errorf("clickhouse: ensure schema: %w", err)
+	}
+	return nil
+}
+
+// WriteTrades inserts all trades in a single prepared batch. The batch is
+// validated up front so an invalid trade rejects the whole batch before
+// anything is prepared, and any append or send failure aborts the batch so
+// ClickHouse never receives a partial insert.
+func (w *Writer) WriteTrades(ctx context.Context, trades []*marketdatav1.Trade) error {
+	if len(trades) == 0 {
+		return nil
+	}
+	for _, trade := range trades {
+		if trade.GetSymbol() == "" {
+			return errors.New("clickhouse: trade has empty symbol")
+		}
+	}
+
+	batch, err := w.conn.PrepareBatch(ctx, "INSERT INTO "+w.table+" (symbol, price, quantity, timestamp)")
+	if err != nil {
+		return fmt.Errorf("clickhouse: prepare batch: %w", err)
+	}
+	defer batch.Close()
+
+	for _, trade := range trades {
+		symbol := trade.GetSymbol()
+		timestamp := time.Now().UTC()
+		if ts := trade.GetTimestamp(); ts != nil {
+			timestamp = ts.AsTime().UTC()
+		}
+		if err := batch.Append(symbol, trade.GetPrice(), trade.GetQuantity(), timestamp); err != nil {
+			_ = batch.Abort()
+			return fmt.Errorf("clickhouse: append trade %q: %w", symbol, err)
+		}
+	}
+
+	if err := batch.Send(); err != nil {
+		_ = batch.Abort()
+		return fmt.Errorf("clickhouse: send batch of %d trades: %w", len(trades), err)
+	}
+	return nil
+}
+
+// WriteTrade inserts a single trade.
+func (w *Writer) WriteTrade(ctx context.Context, trade *marketdatav1.Trade) error {
+	return w.WriteTrades(ctx, []*marketdatav1.Trade{trade})
+}
+
+// Ping verifies connectivity to ClickHouse.
+func (w *Writer) Ping(ctx context.Context) error {
+	return w.conn.Ping(ctx)
+}
+
+// Close releases the underlying connection.
+func (w *Writer) Close() error {
+	return w.conn.Close()
+}
