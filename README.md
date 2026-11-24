@@ -31,6 +31,31 @@ flowchart LR
 | Testing | Testcontainers |
 | CI/CD | GitHub Actions |
 
+## Getting started
+
+Go 1.27+ is required. The end-to-end suite also needs a running Docker daemon.
+
+```bash
+# Build every service binary.
+go build ./...
+
+# Format, vet, and run the hermetic unit tests.
+make check
+
+# Run the Testcontainers end-to-end suite.
+make test-e2e
+```
+
+Each container image builds a single service via the `SERVICE` build argument
+(`apex-stream`, `consumer`, or `ingest-worker`):
+
+```bash
+docker build --build-arg SERVICE=ingest-worker -t apex-stream/ingest-worker .
+```
+
+Design decisions and the reasoning behind the at-least-once semantics are
+recorded in [docs/decisions.md](docs/decisions.md).
+
 ## Testing
 
 Integration tests use Testcontainers to start Kafka, Redis, and ClickHouse in an isolated environment, seed mock events, and verify the message path end to end. Containers are removed when the run finishes.
