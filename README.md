@@ -132,6 +132,39 @@ in `ReplacingMergeTree` are not counted as loss.
 measured throughput window. With `ramp`, `--count` sets the total peak-scheduled
 records and the window stretches to `count / (0.6 × rate)`.
 
+## Failure injection (Phase 4)
+
+Failure scenarios are data, not ad-hoc shell. Each YAML timeline under
+[`deploy/chaos/timelines/`](deploy/chaos/timelines) declares the deterministic
+load, the Toxiproxy actions with relative offsets, the recovery deadlines, and
+the invariants to assert:
+
+```yaml
+timeline:
+  - at: 15s
+    action: disable
+    proxy: redis
+    for: 30s          # auto-restore; explicit enable events also work
+```
+
+The chaos-tagged Go suite drives the Compose stack, applies the timeline while
+load is running, heals the proxies, waits for lag to drain, and reconciles Kafka
+offsets against `uniqExact(run_id, seq)` in ClickHouse:
+
+```bash
+make test-failure                                      # all five scenarios
+APEX_CHAOS_SCENARIOS=redis-down,poison make test-failure
+```
+
+Scenarios: `redis-down`, `clickhouse-slow`, `clickhouse-down`, `poison`, and
+`broker-failover`. The last one runs on the standalone three-broker KRaft
+topology in [`deploy/failover/`](deploy/failover) and kills the controller
+leader. The gate is reconciliation: any `loss > 0` or a lag that misses its
+deadline fails the run. The suite is excluded from PR CI by the `chaos` build
+tag; `make check` still vets it so it cannot rot. Artifacts land in
+`deploy/chaos/results/<timestamp>-<scenario>/` (`result.json`, resolved
+scenario/timeline, and service logs).
+
 ## Testing
 
 Integration tests use Testcontainers to start Kafka, Redis, and ClickHouse in an isolated environment, seed mock events, and verify the message path end to end. Containers are removed when the run finishes.

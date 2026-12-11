@@ -333,6 +333,34 @@ services:
           memory: 256m
     networks: [apex]
 
+  # One-shot poison-pill injector used by the Phase 4 failure suite. It produces
+  # intentionally undecodable records through Toxiproxy; the consumer must count
+  # the decode error, commit the offset, and keep the partition moving.
+  poison:
+    profiles: ["bench"]
+    build:
+      <<: *app-build
+      args:
+        SERVICE: poison
+    image: apex-stream/poison:phase4
+    restart: "no"
+    environment:
+      <<: *app-env
+      APEX_POISON_COUNT: "${APEX_POISON_COUNT:-1}"
+      APEX_POISON_BYTES: "${APEX_POISON_BYTES:-64}"
+      APEX_POISON_KEY: "${APEX_POISON_KEY:-AAPL}"
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      toxiproxy:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128m
+    networks: [apex]
+
   # --- Observability ------------------------------------------------------
   prometheus:
     image: prom/prometheus:v3.1.0

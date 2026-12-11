@@ -1,0 +1,31 @@
+# Cut the ClickHouse link. The consumer stalls on the failed write, does not
+# commit, exits, and is restarted; after healing it replays the uncommitted
+# window. Event identities collapse in ReplacingMergeTree, so the replay is
+# bounded to the outage window and nothing is lost.
+name: clickhouse-down
+description: Disable the ClickHouse proxy for 30s while load is running.
+load:
+  rate: 500
+  duration: 60s
+  seed: 6
+  symbols: 10
+  partitions: 6
+  batch: 100
+  warmup: 5s
+  shape: steady
+  start_time: "2026-01-01T00:00:00Z"
+timeline:
+  - at: 15s
+    action: disable
+    proxy: clickhouse
+    for: 30s
+deadlines:
+  load: 240s
+  drain: 240s
+duplicates_max_ratio: 0.5
+invariants:
+  - stall_and_replay
+  - lag_rises_then_drains
+  - loss_zero
+  - lag_drains
+  - duplicates_bounded_to_replay_window

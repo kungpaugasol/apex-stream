@@ -30,3 +30,6 @@ __pycache__/
 
 # Phase 3 deterministic bench output
 /bench/results/
+
+# Phase 4 failure-injection run artifacts
+/deploy/chaos/results/

@@ -20,7 +20,7 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 
 COPY . .
 
-# Which service to build: apex-stream | consumer | ingest-worker.
+# Which service to build: apex-stream | consumer | ingest-worker | loadgen | poison.
 # Each image contains exactly one binary to keep the runtime image slim.
 ARG SERVICE=consumer
 RUN --mount=type=cache,target=/go/pkg/mod \

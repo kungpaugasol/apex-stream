@@ -1,0 +1,474 @@
+# Three-broker KRaft topology for the broker-failover failure scenario.
+#
+# This file is deliberately standalone rather than an override of
+# deploy/compose.yaml: a 3-node controller quorum, per-broker advertised
+# listeners, and three Toxiproxy front doors change the service graph, and
+# Compose cannot remove a service or a depends_on edge from an included file.
+# The base stack stays the fast path for every other scenario.
+#
+# Every application still reaches Kafka through Toxiproxy: broker N advertises
+# toxiproxy:1909(1+N), and clients seed all three proxies. The INTERNAL listener
+# is broker-only, so the Kafka exporter keeps an independent broker view.
+name: apex-stream-failover
+
+x-app-build: &app-build
+  context: ../..
+  dockerfile: Dockerfile
+
+x-app-env: &app-env
+  APEX_LOG_LEVEL: info
+  APEX_LOG_FORMAT: json
+  APEX_KAFKA_BROKERS: toxiproxy:19092,toxiproxy:19093,toxiproxy:19094
+  APEX_KAFKA_TOPIC: market-data.trades
+  APEX_KAFKA_GROUP: apex-consumer
+  APEX_REDIS_ADDR: toxiproxy:16379
+  APEX_CLICKHOUSE_DSN: clickhouse://toxiproxy:19000/default
+  APEX_METRICS_ADDR: ":9090"
+
+x-broker-common: &broker-common
+  image: apache/kafka:3.9.1
+  restart: unless-stopped
+  environment: &broker-env
+    CLUSTER_ID: 5L6g3nShT-eMCtK--X86sw
+    KAFKA_PROCESS_ROLES: broker,controller
+    KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,INTERNAL://:9094
+    KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,INTERNAL:PLAINTEXT
+    KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+    KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+    KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093
+    KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "3"
+    KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "3"
+    KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "2"
+    KAFKA_DEFAULT_REPLICATION_FACTOR: "3"
+    KAFKA_MIN_INSYNC_REPLICAS: "2"
+    KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+    KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    KAFKA_NUM_PARTITIONS: "6"
+    KAFKA_LOG_DIRS: /var/lib/kafka/data
+    KAFKA_LOG_RETENTION_HOURS: "24"
+  healthcheck:
+    test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9094 >/dev/null 2>&1"]
+    interval: 5s
+    timeout: 10s
+    retries: 40
+    start_period: 25s
+  deploy:
+    resources:
+      limits:
+        cpus: "0.75"
+        memory: 1g
+  networks: [apex]
+
+networks:
+  apex:
+    name: apex-stream-failover
+
+volumes:
+  kafka-1-data:
+  kafka-2-data:
+  kafka-3-data:
+  clickhouse-data:
+  prometheus-data:
+  grafana-data:
+
+services:
+  # --- Three-node KRaft quorum -------------------------------------------
+  kafka-1:
+    <<: *broker-common
+    hostname: kafka-1
+    environment:
+      <<: *broker-env
+      KAFKA_NODE_ID: "1"
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://toxiproxy:19092,INTERNAL://kafka-1:9094
+    volumes:
+      - kafka-1-data:/var/lib/kafka/data
+
+  kafka-2:
+    <<: *broker-common
+    hostname: kafka-2
+    environment:
+      <<: *broker-env
+      KAFKA_NODE_ID: "2"
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://toxiproxy:19093,INTERNAL://kafka-2:9094
+    volumes:
+      - kafka-2-data:/var/lib/kafka/data
+
+  kafka-3:
+    <<: *broker-common
+    hostname: kafka-3
+    environment:
+      <<: *broker-env
+      KAFKA_NODE_ID: "3"
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://toxiproxy:19094,INTERNAL://kafka-3:9094
+    volumes:
+      - kafka-3-data:/var/lib/kafka/data
+
+  kafka-init:
+    image: apache/kafka:3.9.1
+    restart: "no"
+    depends_on:
+      kafka-1:
+        condition: service_healthy
+      kafka-2:
+        condition: service_healthy
+      kafka-3:
+        condition: service_healthy
+    environment:
+      APEX_KAFKA_TOPIC: market-data.trades
+      APEX_KAFKA_PARTITIONS: "${APEX_KAFKA_PARTITIONS:-6}"
+      APEX_KAFKA_BOOTSTRAP: "kafka-1:9094,kafka-2:9094,kafka-3:9094"
+      APEX_KAFKA_REPLICATION: "3"
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -euo pipefail
+        T=/opt/kafka/bin
+        topic="$${APEX_KAFKA_TOPIC:-market-data.trades}"
+        partitions="$${APEX_KAFKA_PARTITIONS:-6}"
+        bootstrap="$${APEX_KAFKA_BOOTSTRAP:-kafka-1:9094}"
+        replication="$${APEX_KAFKA_REPLICATION:-3}"
+        "$$T/kafka-topics.sh" --bootstrap-server "$$bootstrap" \
+          --create --if-not-exists --topic "$$topic" \
+          --partitions "$$partitions" --replication-factor "$$replication"
+        current=$("$$T/kafka-topics.sh" --bootstrap-server "$$bootstrap" \
+          --describe --topic "$$topic" \
+          | sed -n 's/.*PartitionCount: \([0-9]*\).*/\1/p' | head -n1)
+        if [ "$${current:-}" != "$$partitions" ]; then
+          echo "kafka-init: topic $$topic has $${current:-unknown} partitions, expected $$partitions" >&2
+          exit 1
+        fi
+        echo "kafka-init: topic $$topic ready with $$partitions partitions, replication $$replication"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256m
+    networks: [apex]
+
+  # --- Backing services ---------------------------------------------------
+  redis:
+    image: redis:7.4.2-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256m
+    networks: [apex]
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8-alpine
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: ""
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse-client --query 'SELECT 1' >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2g
+    networks: [apex]
+
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.11.0
+    restart: unless-stopped
+    command:
+      - "-host=0.0.0.0"
+      - "-config=/config/toxiproxy.json"
+    volumes:
+      - ../toxiproxy/toxiproxy.ha.json:/config/toxiproxy.json:ro
+    ports:
+      - "127.0.0.1:8474:8474"
+    depends_on:
+      kafka-1:
+        condition: service_healthy
+      kafka-2:
+        condition: service_healthy
+      kafka-3:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/toxiproxy-cli", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128m
+    networks: [apex]
+
+  # --- Application images -------------------------------------------------
+  apex-stream:
+    build:
+      <<: *app-build
+      args:
+        SERVICE: apex-stream
+    image: apex-stream/apex-stream:phase2
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+      APEX_HOST: 0.0.0.0
+      APEX_PORT: "8080"
+      APEX_READ_TIMEOUT: 5s
+      APEX_WRITE_TIMEOUT: 10s
+      APEX_SHUTDOWN_TIMEOUT: 15s
+    healthcheck:
+      test: ["CMD", "/app/healthcheck", "http://localhost:8080/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+      start_period: 3s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256m
+    networks: [apex]
+
+  consumer:
+    build:
+      <<: *app-build
+      args:
+        SERVICE: consumer
+    image: apex-stream/consumer:phase2
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+    depends_on:
+      kafka-1:
+        condition: service_healthy
+      kafka-2:
+        condition: service_healthy
+      kafka-3:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+      toxiproxy:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/app/healthcheck", "http://localhost:9090/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+      start_period: 3s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512m
+    networks: [apex]
+
+  loadgen:
+    profiles: ["bench"]
+    build:
+      <<: *app-build
+      args:
+        SERVICE: loadgen
+    image: apex-stream/loadgen:phase2
+    restart: "no"
+    environment:
+      APEX_LOADGEN_LISTEN: ":7000"
+      APEX_LOADGEN_HEALTH_ADDR: ":8080"
+      APEX_LOADGEN_RATE: "${APEX_BENCH_RATE:-500}"
+      APEX_LOADGEN_COUNT: "${APEX_BENCH_COUNT:-0}"
+      APEX_LOADGEN_DURATION: "${APEX_BENCH_DURATION:-90s}"
+      APEX_LOADGEN_SEED: "${APEX_BENCH_SEED:-1}"
+      APEX_LOADGEN_SYMBOLS: "${APEX_BENCH_SYMBOLS:-AAPL,MSFT,GOOG,NVDA,AMZN,META,TSLA,AMD,INTC,SPY}"
+      APEX_LOADGEN_PARTITIONS: "${APEX_BENCH_PARTITIONS:-6}"
+      APEX_LOADGEN_BATCH: "${APEX_BENCH_BATCH:-100}"
+      APEX_LOADGEN_WARMUP: "${APEX_BENCH_WARMUP:-0s}"
+      APEX_LOADGEN_SHAPE: "${APEX_BENCH_SHAPE:-steady}"
+      APEX_LOADGEN_START_TIME: "${APEX_BENCH_START_TIME:-}"
+      APEX_LOADGEN_OUTPUT: "${APEX_BENCH_OUTPUT:-}"
+      APEX_GIT_SHA: "${APEX_BENCH_GIT_SHA:-}"
+      APEX_IMAGE_DIGESTS: "${APEX_BENCH_IMAGE_DIGESTS:-}"
+      APEX_COMPOSE_HASH: "${APEX_BENCH_COMPOSE_HASH:-}"
+      APEX_SCENARIO_HASH: "${APEX_BENCH_SCENARIO_HASH:-}"
+    volumes:
+      - "${APEX_BENCH_OUTPUT_DIR:-./bench/results}:/out"
+    healthcheck:
+      test: ["CMD", "/app/healthcheck", "http://localhost:8080/healthz"]
+      interval: 2s
+      timeout: 5s
+      retries: 10
+      start_period: 1s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128m
+    networks: [apex]
+
+  ingest:
+    profiles: ["bench"]
+    build:
+      <<: *app-build
+      args:
+        SERVICE: ingest-worker
+    image: apex-stream/ingest-worker:phase2
+    restart: on-failure
+    environment:
+      <<: *app-env
+      APEX_FEED_NETWORK: tcp
+      APEX_FEED_ADDR: loadgen:7000
+      APEX_INGEST_BATCH_SIZE: "100"
+      APEX_INGEST_FLUSH_INTERVAL: 1s
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      toxiproxy:
+        condition: service_healthy
+      loadgen:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/app/healthcheck", "http://localhost:9090/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+      start_period: 3s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256m
+    networks: [apex]
+
+  poison:
+    profiles: ["bench"]
+    build:
+      <<: *app-build
+      args:
+        SERVICE: poison
+    image: apex-stream/poison:phase4
+    restart: "no"
+    environment:
+      <<: *app-env
+      APEX_POISON_COUNT: "${APEX_POISON_COUNT:-1}"
+      APEX_POISON_BYTES: "${APEX_POISON_BYTES:-64}"
+      APEX_POISON_KEY: "${APEX_POISON_KEY:-AAPL}"
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      toxiproxy:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128m
+    networks: [apex]
+
+  # --- Observability ------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=24h"
+      - "--web.enable-lifecycle"
+    volumes:
+      - ../prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:9090/-/healthy"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512m
+    networks: [apex]
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ../grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      prometheus:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:3000/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512m
+    networks: [apex]
+
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.8.0
+    restart: unless-stopped
+    command:
+      - "--kafka.server=kafka-1:9094"
+      - "--kafka.server=kafka-2:9094"
+      - "--kafka.server=kafka-3:9094"
+      - "--web.listen-address=:9308"
+      - '--topic.filter=^market-data\.trades$'
+      - '--group.filter=^apex-consumer$'
+    depends_on:
+      kafka-1:
+        condition: service_healthy
+      kafka-2:
+        condition: service_healthy
+      kafka-3:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:9308/metrics"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128m
+    networks: [apex]

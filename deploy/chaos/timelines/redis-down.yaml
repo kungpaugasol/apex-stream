@@ -1,0 +1,31 @@
+# Cut the Redis link mid-run, then restore it. The consumer fails the batch,
+# does not commit, and exits; its supervisor restarts it. After healing the
+# uncommitted batch replays. Redis upserts and ClickHouse ReplacingMergeTree
+# collapse the replay, so no event identity is lost.
+name: redis-down
+description: Disable the Redis proxy for 30s while load is running.
+load:
+  rate: 500
+  duration: 60s
+  seed: 4
+  symbols: 10
+  partitions: 6
+  batch: 100
+  warmup: 5s
+  shape: steady
+  start_time: "2026-01-01T00:00:00Z"
+timeline:
+  - at: 15s
+    action: disable
+    proxy: redis
+    for: 30s
+deadlines:
+  load: 240s
+  drain: 180s
+duplicates_max_ratio: 0.5
+invariants:
+  - consumer_errors_or_restarts
+  - lag_rises_then_drains
+  - loss_zero
+  - lag_drains
+  - duplicates_bounded

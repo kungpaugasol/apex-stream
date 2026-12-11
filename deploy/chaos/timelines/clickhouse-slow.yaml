@@ -1,0 +1,37 @@
+# Slow the ClickHouse link: 200ms of downstream latency plus a 1 MB/s ceiling.
+# The sink cannot keep up, so lag grows and throughput drops. Once the toxics
+# are removed the consumer drains the backlog with no loss.
+name: clickhouse-slow
+description: Add 200ms latency and a 1 MB/s ceiling to ClickHouse for 20s.
+load:
+  rate: 500
+  duration: 60s
+  seed: 5
+  symbols: 10
+  partitions: 6
+  batch: 100
+  warmup: 5s
+  shape: steady
+  start_time: "2026-01-01T00:00:00Z"
+timeline:
+  - at: 15s
+    action: latency
+    proxy: clickhouse
+    latency: 200ms
+    jitter: 25ms
+    for: 20s
+  - at: 15s
+    action: bandwidth
+    proxy: clickhouse
+    rate_kbps: 1000
+    for: 20s
+deadlines:
+  load: 240s
+  drain: 240s
+duplicates_max_ratio: 0.25
+invariants:
+  - throughput_drops
+  - lag_rises_then_drains
+  - lag_drains
+  - loss_zero
+  - duplicates_bounded

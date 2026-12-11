@@ -18,7 +18,7 @@ Every limit and rate below is sized for, and was validated on:
 | Compose | 5.8 |
 
 Compose resource limits sum to roughly 7.25 vCPU / 5.6 GiB for the always-on
-stack and ~8.25 vCPU / 6 GiB with the bench profile, i.e. they fit the host
+stack and ~8.5 vCPU / 6.1 GiB with the bench profile, i.e. they fit the host
 without swapping. If you change the loadgen rate, change the limits together;
 scaling one container in isolation makes run-to-run comparisons meaningless.
 
@@ -35,6 +35,7 @@ scaling one container in isolation makes run-to-run comparisons meaningless.
 | consumer | built (`SERVICE=consumer`) | 9090 (internal) | 1.0 / 512m | pipeline consumer |
 | ingest | built (`SERVICE=ingest-worker`) | 9090 (internal) | 0.5 / 256m | bench profile |
 | loadgen | built (`SERVICE=loadgen`) | 7000, 8080 (internal) | 0.5 / 128m | bench profile |
+| poison | built (`SERVICE=poison`) | — | 0.25 / 128m | bench profile, one-shot |
 | prometheus | `prom/prometheus:v3.1.0` | 9090 | 0.5 / 512m | 5s scrape |
 | grafana | `grafana/grafana:11.4.0` | 3000 | 0.5 / 512m | provisions dashboard |
 | kafka-exporter | `danielqsj/kafka-exporter:v1.8.0` | 9308 (internal) | 0.25 / 128m | lag cross-check |
@@ -130,6 +131,36 @@ mode and asserts, per scenario, that lag drains to zero and that Kafka records
 equal ClickHouse distinct event identities. The destructive Kafka-link scenarios
 are manual: they intentionally stop ingestion, so "sent" stops being a
 meaningful reconciliation baseline.
+
+### Phase 4: YAML timelines and the failure suite
+
+`deploy/chaos/timelines/*.yaml` are the scripted, replayable failure scenarios
+driven by the `chaos`-tagged Go suite (`make test-failure`). A timeline is
+relative to the start of load and supports:
+
+| Action | Effect |
+|---|---|
+| `disable` / `enable` | cut or restore a Toxiproxy link |
+| `latency` | add `latency` + `jitter` (ms) to a proxy |
+| `bandwidth` | throttle a proxy to `rate_kbps` |
+| `timeout` | attach a Toxiproxy timeout toxic |
+| `poison` | publish `count` undecodable records via the `poison` service |
+| `kill-controller` | stop the KRaft controller leader for `for` |
+
+`for` auto-heals `disable`, `latency`, `bandwidth`, and `timeout`; explicit
+`enable` and `remove-toxic` events are also accepted. Each scenario declares
+`deadlines.load` / `deadlines.drain`, the invariants to assert, and a
+`duplicates_max_ratio` bound. The suite always enforces the reconciliation gate:
+`loss = (kafka - poison) - clickhouse_exact` must be zero and lag must reach zero
+inside the drain deadline. Per-run artifacts are written to
+`deploy/chaos/results/<timestamp>-<scenario>/`.
+
+`broker-failover` uses the standalone three-broker KRaft topology in
+`deploy/failover/compose.yaml` (replication factor 3, min ISR 2, one Toxiproxy
+per broker). Every other scenario uses the single-broker `deploy/compose.yaml`.
+The two topologies share the host ports (8474/9090/3000), so run one at a time;
+`make test-failure` tears the active one down between scenarios.
+
 
 ## Reproducibility notes
 

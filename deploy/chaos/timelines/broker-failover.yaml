@@ -1,0 +1,31 @@
+# Kill the KRaft controller leader on a three-broker cluster. The controller
+# quorum elects a replacement, producers retry against the surviving replicas,
+# and the consumer group rejoins. Because the topic has replication factor 3 and
+# min in-sync replicas 2, the two survivors still accept writes; after the broker
+# returns the consumer drains with no loss.
+name: broker-failover
+description: Stop the KRaft controller leader for 15s on a 3-broker cluster.
+load:
+  rate: 500
+  duration: 90s
+  seed: 8
+  symbols: 10
+  partitions: 6
+  batch: 100
+  warmup: 5s
+  shape: steady
+  start_time: "2026-01-01T00:00:00Z"
+timeline:
+  - at: 25s
+    action: kill-controller
+    for: 15s
+deadlines:
+  load: 300s
+  drain: 300s
+duplicates_max_ratio: 0.3
+invariants:
+  - producer_retries
+  - consumer_rebalances
+  - lag_rises_then_drains
+  - loss_zero
+  - lag_drains

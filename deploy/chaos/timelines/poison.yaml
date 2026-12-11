@@ -1,0 +1,30 @@
+# Publish invalid protobuf records to a live partition. The consumer must count
+# a decode error, commit the poisoned offset, and keep consuming the partition.
+# The invalid record is intentionally not stored in ClickHouse, so reconciliation
+# subtracts the poison count from the Kafka delta before comparing identities.
+name: poison
+description: Produce 3 undecodable records mid-run.
+load:
+  rate: 500
+  duration: 60s
+  seed: 7
+  symbols: 10
+  partitions: 6
+  batch: 100
+  warmup: 5s
+  shape: steady
+  start_time: "2026-01-01T00:00:00Z"
+timeline:
+  - at: 15s
+    action: poison
+    count: 3
+deadlines:
+  load: 240s
+  drain: 180s
+duplicates_max_ratio: 0.1
+invariants:
+  - decode_error_counted
+  - record_committed
+  - partition_never_stalls
+  - lag_drains
+  - loss_zero

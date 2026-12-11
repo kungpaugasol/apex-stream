@@ -114,3 +114,27 @@ request.
 **Consequences.** The e2e test needs a running Docker daemon and is kept in a
 separate `tests/` package and a dedicated `test-e2e` Make target so the fast
 unit suite stays hermetic.
+
+## Failure injection: YAML timelines, reconciliation as the gate
+
+**Context.** Phase 2 proved the stack could be driven through Toxiproxy, but the
+faults were one-shot shell scenarios applied before load. A reviewer cannot tell
+from that whether a fault that starts mid-run still leaves the pipeline
+consistent, and shell assertions are hard to reproduce.
+
+**Decision.** Express every failure scenario as a YAML timeline
+(`deploy/chaos/timelines/`) with a deterministic load, relative `at`/`for`
+offsets, explicit recovery deadlines, and named invariants. A `chaos`-tagged Go
+suite drives Compose, applies the timeline while load is in flight, heals the
+proxies, waits for lag to drain, and reconciles the Kafka offset delta against
+`uniqExact(run_id, seq)` in ClickHouse. The gate is reconciliation: `loss > 0`
+or a lag that misses its deadline fails the run. Poison records are subtracted
+from the Kafka delta because they are decoded, counted, committed, and
+deliberately not stored.
+
+**Consequences.** Scenarios are reviewable data and replay from the same seed,
+load, and timeline. The suite needs Docker and a full stack, so it is excluded
+from PR CI by build tag; `make check` still vets the tagged code so it cannot
+rot. `broker-failover` uses a separate three-broker KRaft topology with
+replication factor 3 and min ISR 2, which is the only way to kill a controller
+leader and still accept writes.

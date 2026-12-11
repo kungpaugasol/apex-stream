@@ -41,6 +41,9 @@ jobs:
         run: go vet ./...
 
       - name: Test
+        # The chaos-tagged failure-injection suite is intentionally excluded:
+        # it needs Docker and a 3-broker stack. Run `make test-failure` on a
+        # sized host instead. `go vet -tags chaos` in `make check` catches rot.
         run: go test -race -covermode=atomic -coverprofile=coverage.out ./...
 
       - name: Upload coverage

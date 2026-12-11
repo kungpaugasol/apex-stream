@@ -1,4 +1,4 @@
-.PHONY: check test-e2e proto up down reset observe bench bench-smoke chaos bench-compare test-chaos bench3 benchcmp
+.PHONY: check test-e2e proto up down reset observe bench bench-smoke chaos bench-compare test-chaos test-failure chaos-vet chaos-lint bench3 benchcmp
 
 # Pin the protobuf Go generator so regenerated code is reproducible.
 PROTOC ?= protoc
@@ -17,6 +17,7 @@ check:
 	go mod tidy
 	go fmt ./...
 	go vet ./...
+	go vet -tags chaos ./tests/...
 	go test ./...
 
 test-e2e:
@@ -86,6 +87,24 @@ bench-compare:
 # zero reconciliation loss. Destructive Kafka-link scenarios stay manual.
 test-chaos:
 	deploy/chaos/test.sh
+
+# --- Phase 4: YAML-driven failure injection ------------------------------
+
+# Compile the chaos-tagged suite without running it. Part of `make check`, so
+# the excluded suite cannot rot.
+chaos-vet:
+	go vet -tags chaos ./tests/...
+
+# Lint the chaos-tagged suite separately; the default golangci-lint run ignores
+# build-tagged files.
+chaos-lint:
+	golangci-lint run --build-tags chaos ./tests/...
+
+# Drive the full failure suite: YAML timelines, invariant assertions with the
+# scenario deadlines, and reconciliation. Needs Docker and is deliberately not
+# part of PR CI. Narrow it with APEX_CHAOS_SCENARIOS=redis-down,poison.
+test-failure:
+	APEX_CHAOS=1 go test -tags chaos ./tests -run TestFailureInjection -count=1 -v -timeout 45m
 
 # --- Phase 3: deterministic loadgen + manifests --------------------------
 
