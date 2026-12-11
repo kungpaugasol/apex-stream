@@ -1,0 +1,11 @@
+name: burst
+seed: 2
+rate: 4000
+duration: 120s
+count: 0
+symbols: 10
+partitions: 6
+batch: 200
+warmup: 5s
+shape: burst
+start_time: "2026-01-01T00:00:00Z"

@@ -1,0 +1,11 @@
+name: baseline
+seed: 1
+rate: 2000
+duration: 120s
+count: 0
+symbols: 10
+partitions: 6
+batch: 100
+warmup: 5s
+shape: steady
+start_time: "2026-01-01T00:00:00Z"

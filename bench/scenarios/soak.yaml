@@ -1,0 +1,11 @@
+name: soak
+seed: 3
+rate: 1000
+duration: 30m
+count: 0
+symbols: 25
+partitions: 6
+batch: 100
+warmup: 10s
+shape: steady
+start_time: "2026-01-01T00:00:00Z"

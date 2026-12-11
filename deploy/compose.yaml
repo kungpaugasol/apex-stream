@@ -271,6 +271,19 @@ services:
       APEX_LOADGEN_DURATION: "${APEX_BENCH_DURATION:-0s}"
       APEX_LOADGEN_SEED: "${APEX_BENCH_SEED:-1}"
       APEX_LOADGEN_SYMBOLS: "${APEX_BENCH_SYMBOLS:-AAPL,MSFT,GOOG,NVDA,AMZN,META,TSLA,AMD,INTC,SPY}"
+      APEX_LOADGEN_PARTITIONS: "${APEX_BENCH_PARTITIONS:-6}"
+      APEX_LOADGEN_BATCH: "${APEX_BENCH_BATCH:-100}"
+      APEX_LOADGEN_WARMUP: "${APEX_BENCH_WARMUP:-0s}"
+      APEX_LOADGEN_SHAPE: "${APEX_BENCH_SHAPE:-steady}"
+      APEX_LOADGEN_START_TIME: "${APEX_BENCH_START_TIME:-}"
+      # Phase 3: write manifest.json + schedule artifacts into the mounted run dir.
+      APEX_LOADGEN_OUTPUT: "${APEX_BENCH_OUTPUT:-}"
+      APEX_GIT_SHA: "${APEX_BENCH_GIT_SHA:-}"
+      APEX_IMAGE_DIGESTS: "${APEX_BENCH_IMAGE_DIGESTS:-}"
+      APEX_COMPOSE_HASH: "${APEX_BENCH_COMPOSE_HASH:-}"
+      APEX_SCENARIO_HASH: "${APEX_BENCH_SCENARIO_HASH:-}"
+    volumes:
+      - "${APEX_BENCH_OUTPUT_DIR:-./bench/results}:/out"
     healthcheck:
       test: ["CMD", "/app/healthcheck", "http://localhost:8080/healthz"]
       interval: 2s

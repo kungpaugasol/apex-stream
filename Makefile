@@ -1,4 +1,4 @@
-.PHONY: check test-e2e proto up down reset observe bench bench-smoke chaos bench-compare test-chaos
+.PHONY: check test-e2e proto up down reset observe bench bench-smoke chaos bench-compare test-chaos bench3 benchcmp
 
 # Pin the protobuf Go generator so regenerated code is reproducible.
 PROTOC ?= protoc
@@ -86,3 +86,15 @@ bench-compare:
 # zero reconciliation loss. Destructive Kafka-link scenarios stay manual.
 test-chaos:
 	deploy/chaos/test.sh
+
+# --- Phase 3: deterministic loadgen + manifests --------------------------
+
+# Run one deterministic scenario (default bench/scenarios/baseline.yaml). The
+# run writes bench/results/<ts>-<scenario>/manifest.json and summary.md.
+# Pass a scenario name or explicit path: make bench3 ARGS=burst
+bench3:
+	scripts/bench.sh $(ARGS)
+
+# Compare two manifest.json files (or run directories).
+benchcmp:
+	go run ./cmd/benchcmp $(ARGS)

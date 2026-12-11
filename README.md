@@ -89,6 +89,49 @@ topology, reconciliation model, and scenario list.
 Design decisions and the reasoning behind the at-least-once semantics are
 recorded in [docs/decisions.md](docs/decisions.md).
 
+## Deterministic bench (Phase 3)
+
+`cmd/loadgen` is a seeded, open-loop generator. For a fixed `seed`,
+`start_time`, and flag set it emits a byte-identical record stream on every run;
+the scheduler paces records against absolute deadlines (no sleep drift) and
+writes the intended-vs-actual slip for every record to `schedule.jsonl`.
+
+Scenarios live in [`bench/scenarios/`](bench/scenarios):
+`baseline`, `burst`, `soak`, `redis-down`, `clickhouse-slow`, `poison`, and
+`broker-failover`. Run one end to end:
+
+```bash
+make bench3 ARGS=baseline      # or: scripts/bench.sh burst
+make benchcmp ARGS="a/manifest.json b/manifest.json"
+```
+
+Each run writes `bench/results/<timestamp>-<scenario>/` with:
+
+- `manifest.json` — seed, git SHA, runtime, image digests, compose/scenario
+  hashes, produced/sent/failed counts, per-second throughput, p50/p95/p99
+  latency, peak lag, ClickHouse reconciliation, and duplicate rate.
+- `schedule.jsonl` — one intended-vs-actual scheduling slip per record.
+- `scenario.json` — the resolved flags, for replay.
+- `summary.md` — human-readable report.
+
+`benchcmp` prints throughput, p99, peak lag, and duplicate rate side by side.
+Reconciliation counts `uniqExact(run_id, seq)` over records ingested during the
+run and compares it to the loadgen's produced count, so replays that collapse
+in `ReplacingMergeTree` are not counted as loss.
+
+`--duration` and `--count` are mutually exclusive; exactly one is required.
+`--rate` means different things per shape:
+
+| shape | `--rate` semantics |
+|---|---|
+| `steady` | constant records/s |
+| `ramp` | end (peak) records/s; ramps linearly from 20% of `rate`, so the window average is ~60% of `rate` |
+| `burst` | average records/s; each second's records are packed into the first 250ms (instantaneous ~4× `rate`), then idle |
+
+`warmup` pre-rolls at steady spacing before the anchor and is excluded from the
+measured throughput window. With `ramp`, `--count` sets the total peak-scheduled
+records and the window stretches to `count / (0.6 × rate)`.
+
 ## Testing
 
 Integration tests use Testcontainers to start Kafka, Redis, and ClickHouse in an isolated environment, seed mock events, and verify the message path end to end. Containers are removed when the run finishes.
