@@ -92,4 +92,10 @@ The consumer handles one fetched batch at a time and does not poll again until d
 
 ### Consumer lag monitoring
 
-`apex_consumer_records_total{topic}` and `apex_consumer_records_committed_total{group}` are exported alongside per-stage `apex_consumer_errors_total{stage}`, so polled-versus-committed drift and write/commit/decode failures are visible in Prometheus. These counters approximate health but are not true lag: end-to-end lag is the broker's log-end offset minus the group's committed offset, which should be scraped from a Kafka exporter or added as a dedicated gauge. Alert on sustained lag growth and on `errors_total{stage="write"|"commit"}` as the early signals of the failure modes above.
+Every service exposes `/metrics` and `/healthz` on `APEX_METRICS_ADDR` (default `:9090`). The consumer samples true group lag directly from the broker every 5 seconds and exports it as gauges:
+
+- `apex_consumer_lag_records{group,topic,partition}` — log-end offset minus committed offset per partition.
+- `apex_consumer_lag_max_records{group,topic}` — the largest partition lag for the topic.
+- `apex_consumer_inflight_records{group,topic}` — records polled but not yet committed.
+
+Latency and backpressure are measured with `apex_consumer_e2e_latency_seconds{topic}` (derived from the producer's `x-produced-at-ns` header), `apex_consumer_write_duration_seconds{writer}` per sink dispatch, and `apex_ingest_publish_duration_seconds{source,topic}`. These are exported alongside `apex_consumer_records_total{topic}`, `apex_consumer_records_committed_total{group}`, and per-stage `apex_consumer_errors_total{stage}`. Alert on sustained lag growth, rising end-to-end latency, and `errors_total{stage="write"|"commit"}` as the early signals of the failure modes above.

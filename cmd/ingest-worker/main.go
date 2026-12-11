@@ -11,6 +11,7 @@ import (
 	"github.com/kungpaugasol/apex-stream/internal/ingest"
 	"github.com/kungpaugasol/apex-stream/internal/ingest/kafka"
 	"github.com/kungpaugasol/apex-stream/internal/logging"
+	"github.com/kungpaugasol/apex-stream/internal/metrics"
 )
 
 func main() {
@@ -26,6 +27,12 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	go func() {
+		if err := metrics.Serve(ctx, cfg.MetricsAddr, logger); err != nil {
+			logger.Error("metrics server", "err", err)
+		}
+	}()
 
 	publisher, err := kafka.NewPublisher(cfg.KafkaBrokers, cfg.KafkaTopic)
 	if err != nil {

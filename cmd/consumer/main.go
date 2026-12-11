@@ -13,6 +13,7 @@ import (
 	"github.com/kungpaugasol/apex-stream/internal/consumers/kafka"
 	"github.com/kungpaugasol/apex-stream/internal/consumers/redis"
 	"github.com/kungpaugasol/apex-stream/internal/logging"
+	"github.com/kungpaugasol/apex-stream/internal/metrics"
 )
 
 func main() {
@@ -28,6 +29,12 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	go func() {
+		if err := metrics.Serve(ctx, cfg.MetricsAddr, logger); err != nil {
+			logger.Error("metrics server", "err", err)
+		}
+	}()
 
 	redisWriter, err := redis.NewWriter(redis.Config{
 		Addr:      cfg.RedisAddr,

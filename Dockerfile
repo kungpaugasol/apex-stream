@@ -43,6 +43,7 @@ ENV APEX_HOST=0.0.0.0 \
     APEX_READ_TIMEOUT=5s \
     APEX_WRITE_TIMEOUT=10s \
     APEX_SHUTDOWN_TIMEOUT=15s \
+    APEX_METRICS_ADDR=:9090 \
     APEX_LOG_LEVEL=info \
     APEX_LOG_FORMAT=json \
     APEX_KAFKA_BROKERS=localhost:9092 \
@@ -65,6 +66,8 @@ ENV APEX_HOST=0.0.0.0 \
 
 # apex-stream serves HTTP here; harmless for the worker/consumer images.
 EXPOSE 8080
+# Prometheus scrape endpoint exposed by every service image.
+EXPOSE 9090
 
 USER nonroot:nonroot
 ENTRYPOINT ["/app/app"]

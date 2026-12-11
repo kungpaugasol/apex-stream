@@ -10,6 +10,17 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
+// ProducedAtHeader is the Kafka record header carrying the producer timestamp in
+// Unix nanoseconds. The ingest producer sets it so consumers can measure
+// end-to-end latency.
+const ProducedAtHeader = "x-produced-at-ns"
+
+// e2eLatencyBuckets covers sub-millisecond through ten-second latencies.
+var e2eLatencyBuckets = []float64{
+	0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1,
+	0.25, 0.5, 1, 2.5, 5, 10,
+}
+
 var (
 	RequestsTotal = promauto.NewCounterVec(
 		prometheus.CounterOpts{
@@ -99,6 +110,69 @@ var (
 			Help:      "Total number of consumer errors by stage.",
 		},
 		[]string{"stage"},
+	)
+
+	ConsumerLagRecords = promauto.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: "apex",
+			Subsystem: "consumer",
+			Name:      "lag_records",
+			Help:      "Consumer group lag in records per topic partition (log-end offset minus committed offset).",
+		},
+		[]string{"group", "topic", "partition"},
+	)
+
+	ConsumerLagMaxRecords = promauto.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: "apex",
+			Subsystem: "consumer",
+			Name:      "lag_max_records",
+			Help:      "Maximum consumer group lag in records across partitions for a topic.",
+		},
+		[]string{"group", "topic"},
+	)
+
+	ConsumerInflightRecords = promauto.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: "apex",
+			Subsystem: "consumer",
+			Name:      "inflight_records",
+			Help:      "Records polled but not yet committed: polled minus committed.",
+		},
+		[]string{"group", "topic"},
+	)
+
+	ConsumerE2ELatency = promauto.NewHistogramVec(
+		prometheus.HistogramOpts{
+			Namespace: "apex",
+			Subsystem: "consumer",
+			Name:      "e2e_latency_seconds",
+			Help:      "End-to-end latency from producer timestamp header to consumption, in seconds.",
+			Buckets:   e2eLatencyBuckets,
+		},
+		[]string{"topic"},
+	)
+
+	ConsumerWriteDuration = promauto.NewHistogramVec(
+		prometheus.HistogramOpts{
+			Namespace: "apex",
+			Subsystem: "consumer",
+			Name:      "write_duration_seconds",
+			Help:      "Time spent dispatching a fetched batch to a single sink writer, in seconds.",
+			Buckets:   prometheus.DefBuckets,
+		},
+		[]string{"writer"},
+	)
+
+	IngestPublishDuration = promauto.NewHistogramVec(
+		prometheus.HistogramOpts{
+			Namespace: "apex",
+			Subsystem: "ingest",
+			Name:      "publish_duration_seconds",
+			Help:      "Time spent publishing a batch of trades, in seconds.",
+			Buckets:   prometheus.DefBuckets,
+		},
+		[]string{"source", "topic"},
 	)
 )
 

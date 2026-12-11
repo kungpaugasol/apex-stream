@@ -209,20 +209,30 @@ func (w *Worker) Run(ctx context.Context) error {
 }
 
 func (w *Worker) publishBatch(ctx context.Context, trades []*marketdatav1.Trade) error {
-	if publisher, ok := w.publisher.(BatchPublisher); ok {
-		if err := publisher.PublishBatch(ctx, trades); err != nil {
-			return fmt.Errorf("publish %d trades: %w", len(trades), err)
-		}
-	} else {
-		for _, trade := range trades {
-			if err := w.publisher.Publish(ctx, trade); err != nil {
-				return fmt.Errorf("publish trade %q: %w", trade.GetSymbol(), err)
-			}
-		}
+	start := time.Now()
+	err := w.publish(ctx, trades)
+	metrics.IngestPublishDuration.WithLabelValues(w.source, w.topic).Observe(time.Since(start).Seconds())
+	if err != nil {
+		return err
 	}
 	for _, trade := range trades {
 		metrics.IngestPublishedTotal.WithLabelValues(w.source, w.topic).Inc()
 		w.logger.Debug("published trade", "symbol", trade.GetSymbol(), "source", w.source)
+	}
+	return nil
+}
+
+func (w *Worker) publish(ctx context.Context, trades []*marketdatav1.Trade) error {
+	if publisher, ok := w.publisher.(BatchPublisher); ok {
+		if err := publisher.PublishBatch(ctx, trades); err != nil {
+			return fmt.Errorf("publish %d trades: %w", len(trades), err)
+		}
+		return nil
+	}
+	for _, trade := range trades {
+		if err := w.publisher.Publish(ctx, trade); err != nil {
+			return fmt.Errorf("publish trade %q: %w", trade.GetSymbol(), err)
+		}
 	}
 	return nil
 }

@@ -8,10 +8,13 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/kungpaugasol/apex-stream/internal/consumers"
 	marketdatav1 "github.com/kungpaugasol/apex-stream/internal/marketdata/v1"
 	"github.com/kungpaugasol/apex-stream/internal/metrics"
+	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
 )
@@ -28,8 +31,12 @@ type Config struct {
 type Consumer struct {
 	cfg     Config
 	client  *kgo.Client
+	lag     lagClient
 	writers []consumers.TradeWriter
 	logger  *slog.Logger
+
+	polled    atomic.Int64
+	committed atomic.Int64
 }
 
 // Option configures a Consumer.
@@ -93,6 +100,7 @@ func NewConsumer(cfg Config, writers []consumers.TradeWriter, opts ...Option) (*
 		return nil, fmt.Errorf("kafka: create consumer: %w", err)
 	}
 	c.client = client
+	c.lag = kadm.NewClient(client)
 	return c, nil
 }
 
@@ -102,6 +110,13 @@ func NewConsumer(cfg Config, writers []consumers.TradeWriter, opts ...Option) (*
 // are logged, counted, and skipped so a poison pill cannot block the partition.
 func (c *Consumer) Run(ctx context.Context) error {
 	defer c.client.Close()
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if c.lag != nil {
+		reporter := newLagReporter(c.lag, c.cfg.Group, c.cfg.Topic, c.inflight, c.logger)
+		go reporter.Run(runCtx)
+	}
 
 	for {
 		fetches := c.client.PollFetches(ctx)
@@ -130,6 +145,7 @@ func (c *Consumer) Run(ctx context.Context) error {
 			return fmt.Errorf("kafka: commit offsets: %w", err)
 		}
 		metrics.ConsumerCommittedTotal.WithLabelValues(c.cfg.Group).Add(float64(len(processed)))
+		c.committed.Add(int64(len(processed)))
 	}
 }
 
@@ -154,9 +170,11 @@ func (c *Consumer) handleFetchErrors(fetchErrors []kgo.FetchError) error {
 func (c *Consumer) collect(records []*kgo.Record) ([]*marketdatav1.Trade, []*kgo.Record) {
 	trades := make([]*marketdatav1.Trade, 0, len(records))
 	processed := make([]*kgo.Record, 0, len(records))
+	c.polled.Add(int64(len(records)))
 
 	for _, record := range records {
 		metrics.ConsumerRecordsTotal.WithLabelValues(record.Topic).Inc()
+		observeE2ELatency(record.Topic, record.Headers, time.Now())
 
 		trade := &marketdatav1.Trade{}
 		if err := proto.Unmarshal(record.Value, trade); err != nil {
@@ -190,7 +208,9 @@ func (c *Consumer) dispatch(ctx context.Context, trades []*marketdatav1.Trade) e
 		wg.Add(1)
 		go func(i int, writer consumers.TradeWriter) {
 			defer wg.Done()
+			start := time.Now()
 			errs[i] = c.write(ctx, writer, trades)
+			metrics.ConsumerWriteDuration.WithLabelValues(writerName(writer)).Observe(time.Since(start).Seconds())
 		}(i, writer)
 	}
 	wg.Wait()
@@ -213,4 +233,14 @@ func (c *Consumer) write(ctx context.Context, writer consumers.TradeWriter, trad
 		}
 	}
 	return nil
+}
+
+// inflight reports records polled but not yet committed.
+func (c *Consumer) inflight() int64 {
+	return c.polled.Load() - c.committed.Load()
+}
+
+// writerName returns a stable, package-qualified label for a writer.
+func writerName(writer consumers.TradeWriter) string {
+	return fmt.Sprintf("%T", writer)
 }

@@ -74,6 +74,18 @@ func TestLoadKafkaDefaults(t *testing.T) {
 	}
 }
 
+func TestLoadMetricsAddr(t *testing.T) {
+	t.Setenv("APEX_METRICS_ADDR", "127.0.0.1:9999")
+	if got, want := Load().MetricsAddr, "127.0.0.1:9999"; got != want {
+		t.Errorf("MetricsAddr = %q, want %q", got, want)
+	}
+
+	t.Setenv("APEX_METRICS_ADDR", "")
+	if got, want := Load().MetricsAddr, ":9090"; got != want {
+		t.Errorf("MetricsAddr default = %q, want %q", got, want)
+	}
+}
+
 func TestLoadConsumerConfig(t *testing.T) {
 	t.Setenv("APEX_REDIS_ADDR", "redis.internal:6380")
 	t.Setenv("APEX_REDIS_PASSWORD", "secret")

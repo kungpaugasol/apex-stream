@@ -14,6 +14,7 @@ type Config struct {
 	ReadTimeout     time.Duration
 	WriteTimeout    time.Duration
 	ShutdownTimeout time.Duration
+	MetricsAddr     string
 	LogLevel        string
 	LogFormat       string
 
@@ -45,6 +46,7 @@ func Load() Config {
 		ReadTimeout:     getEnvDuration("APEX_READ_TIMEOUT", 5*time.Second),
 		WriteTimeout:    getEnvDuration("APEX_WRITE_TIMEOUT", 10*time.Second),
 		ShutdownTimeout: getEnvDuration("APEX_SHUTDOWN_TIMEOUT", 15*time.Second),
+		MetricsAddr:     getEnv("APEX_METRICS_ADDR", ":9090"),
 		LogLevel:        getEnv("APEX_LOG_LEVEL", "info"),
 		LogFormat:       getEnv("APEX_LOG_FORMAT", "json"),
 

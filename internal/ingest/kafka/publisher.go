@@ -5,8 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"time"
 
 	marketdatav1 "github.com/kungpaugasol/apex-stream/internal/marketdata/v1"
+	"github.com/kungpaugasol/apex-stream/internal/metrics"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
 )
@@ -75,6 +78,7 @@ func (p *Publisher) newRecord(trade *marketdatav1.Trade) (*kgo.Record, error) {
 		Value: value,
 		Headers: []kgo.RecordHeader{
 			{Key: "content-type", Value: []byte("application/x-protobuf")},
+			{Key: metrics.ProducedAtHeader, Value: []byte(strconv.FormatInt(time.Now().UnixNano(), 10))},
 		},
 	}, nil
 }
