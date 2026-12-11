@@ -128,8 +128,8 @@ func TestWriteTradesAppendsAndSends(t *testing.T) {
 
 	timestamp := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 	trades := []*marketdatav1.Trade{
-		{Symbol: "AAPL", Price: 100.5, Quantity: 10, Timestamp: timestamppb.New(timestamp)},
-		{Symbol: "MSFT", Price: 200.25, Quantity: 5, Timestamp: timestamppb.New(timestamp)},
+		{Symbol: "AAPL", Price: 100.5, Quantity: 10, Timestamp: timestamppb.New(timestamp), RunId: "run-1", Seq: 1},
+		{Symbol: "MSFT", Price: 200.25, Quantity: 5, Timestamp: timestamppb.New(timestamp), RunId: "run-1", Seq: 2},
 	}
 	if err := writer.WriteTrades(context.Background(), trades); err != nil {
 		t.Fatalf("WriteTrades: %v", err)
@@ -146,6 +146,18 @@ func TestWriteTradesAppendsAndSends(t *testing.T) {
 	}
 	if got := batch.rows[0][3]; got != timestamp {
 		t.Errorf("row 0 timestamp = %v, want %v", got, timestamp)
+	}
+	if got, want := batch.rows[0][4], "run-1"; got != want {
+		t.Errorf("row 0 run_id = %v, want %v", got, want)
+	}
+	if got, want := batch.rows[0][5], uint64(1); got != want {
+		t.Errorf("row 0 seq = %v, want %v", got, want)
+	}
+	if got, want := batch.rows[1][5], uint64(2); got != want {
+		t.Errorf("row 1 seq = %v, want %v", got, want)
+	}
+	if got, ok := batch.rows[0][6].(time.Time); !ok || got.IsZero() {
+		t.Errorf("row 0 ingested_at = %v, want a non-zero time.Time", batch.rows[0][6])
 	}
 	if !batch.sent {
 		t.Error("batch was not sent")
@@ -208,6 +220,24 @@ func TestEnsureSchemaCreatesTable(t *testing.T) {
 	}
 	if !strings.Contains(conn.executed, "CREATE TABLE IF NOT EXISTS apex.trades") {
 		t.Errorf("executed query = %q, want CREATE TABLE", conn.executed)
+	}
+	for _, want := range []string{
+		"run_id String",
+		"seq UInt64",
+		"ingested_at DateTime64(9, 'UTC')",
+		"ENGINE = ReplacingMergeTree(ingested_at)",
+		"ORDER BY (symbol, timestamp, run_id, seq)",
+	} {
+		if !strings.Contains(conn.executed, want) {
+			t.Errorf("executed query missing %q: %q", want, conn.executed)
+		}
+	}
+}
+
+func TestExactEventCountSQLUsesProducerIdentity(t *testing.T) {
+	writer := NewWriterWithConn(&fakeConn{batch: &fakeBatch{}}, "trades")
+	if got, want := writer.ExactEventCountSQL(), "SELECT uniqExact(run_id, seq) FROM trades"; got != want {
+		t.Errorf("ExactEventCountSQL = %q, want %q", got, want)
 	}
 }
 

@@ -16,12 +16,19 @@ import (
 
 const (
 	defaultTable = "trades"
-	schema       = "(" +
+	// The sort key includes the producer identity (run_id, seq) so an exact
+	// event replay lands on the same key and ReplacingMergeTree collapses it
+	// to a single row. ingested_at is the replacement version.
+	schema = "(" +
 		"symbol LowCardinality(String), " +
 		"price Float64, " +
 		"quantity Int64, " +
-		"timestamp DateTime64(9, 'UTC')" +
-		") ENGINE = MergeTree ORDER BY (symbol, timestamp)"
+		"timestamp DateTime64(9, 'UTC'), " +
+		"run_id String, " +
+		"seq UInt64, " +
+		"ingested_at DateTime64(9, 'UTC')" +
+		") ENGINE = ReplacingMergeTree(ingested_at) " +
+		"ORDER BY (symbol, timestamp, run_id, seq)"
 )
 
 var tablePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$`)
@@ -108,6 +115,14 @@ func (w *Writer) EnsureSchema(ctx context.Context) error {
 	return nil
 }
 
+// ExactEventCountSQL returns a query that counts distinct producer identities.
+// Reconciliation must use uniqExact(run_id, seq) rather than a physical row
+// count because ReplacingMergeTree only collapses replays after background
+// merges, so the visible row count is not stable.
+func (w *Writer) ExactEventCountSQL() string {
+	return "SELECT uniqExact(run_id, seq) FROM " + w.table
+}
+
 // WriteTrades inserts all trades in a single prepared batch. The batch is
 // validated up front so an invalid trade rejects the whole batch before
 // anything is prepared, and any append or send failure aborts the batch so
@@ -122,7 +137,7 @@ func (w *Writer) WriteTrades(ctx context.Context, trades []*marketdatav1.Trade) 
 		}
 	}
 
-	batch, err := w.conn.PrepareBatch(ctx, "INSERT INTO "+w.table+" (symbol, price, quantity, timestamp)")
+	batch, err := w.conn.PrepareBatch(ctx, "INSERT INTO "+w.table+" (symbol, price, quantity, timestamp, run_id, seq, ingested_at)")
 	if err != nil {
 		return fmt.Errorf("clickhouse: prepare batch: %w", err)
 	}
@@ -134,7 +149,8 @@ func (w *Writer) WriteTrades(ctx context.Context, trades []*marketdatav1.Trade) 
 		if ts := trade.GetTimestamp(); ts != nil {
 			timestamp = ts.AsTime().UTC()
 		}
-		if err := batch.Append(symbol, trade.GetPrice(), trade.GetQuantity(), timestamp); err != nil {
+		ingestedAt := time.Now().UTC()
+		if err := batch.Append(symbol, trade.GetPrice(), trade.GetQuantity(), timestamp, trade.GetRunId(), trade.GetSeq(), ingestedAt); err != nil {
 			_ = batch.Abort()
 			return fmt.Errorf("clickhouse: append trade %q: %w", symbol, err)
 		}

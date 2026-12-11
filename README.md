@@ -44,7 +44,18 @@ make check
 
 # Run the Testcontainers end-to-end suite.
 make test-e2e
+
+# Regenerate protobuf bindings (pins protoc-gen-go v1.36.12).
+make proto
+
+# Tear down the Compose stack and drop its volumes (required after schema changes).
+make reset
 ```
+
+Set `APEX_RUN_ID` on the ingest worker to pin the run identity stamped on every
+produced record; when unset, a random run ID is generated per process. ClickHouse
+tables are created with `CREATE TABLE IF NOT EXISTS`, so schema changes require
+`make reset` (or an explicit `DROP TABLE`) before restarting the consumer.
 
 Each container image builds a single service via the `SERVICE` build argument
 (`apex-stream`, `consumer`, or `ingest-worker`):
@@ -76,7 +87,7 @@ The pipeline deliberately favors a simple, replayable **at-least-once** design o
 
 ### At-least-once vs. exactly-once
 
-Offsets are committed only after a batch lands in every sink, so a crash between the write and the commit replays that batch. There is no Kafka transaction or cross-store distributed commit across Kafka, Redis, and ClickHouse, so the system is at-least-once, not exactly-once. Redis absorbs replays well — each write is an idempotent upsert of the latest trade per symbol. ClickHouse is an append-only `MergeTree` log, so a replay can append a duplicate row; reads must deduplicate or tolerate that. True exactly-once would need end-to-end transactions or an idempotent write key in ClickHouse — more machinery than the throughput target justifies.
+Offsets are committed only after a batch lands in every sink, so a crash between the write and the commit replays that batch. There is no Kafka transaction or cross-store distributed commit across Kafka, Redis, and ClickHouse, so the system is at-least-once, not exactly-once. Redis absorbs replays well — each write is an idempotent upsert of the latest trade per symbol. ClickHouse identifies events by `(symbol, timestamp, run_id, seq)` and uses `ReplacingMergeTree(ingested_at)`, so an exact replay collapses onto the same key instead of appending a duplicate. Reconciliation counts identities with `uniqExact(run_id, seq)`, never physical rows, because merging is asynchronous. True exactly-once would need end-to-end transactions — more machinery than the throughput target justifies.
 
 ### Offset commit strategy
 
@@ -84,7 +95,7 @@ Auto-commit is disabled (`DisableAutoCommit`). Each poll batch is written to Red
 
 ### Redis-down behavior
 
-Redis and ClickHouse are written concurrently and their errors are joined: a Redis failure fails the whole batch, nothing is committed, and the batch is replayed. In practice a Redis outage stops the consumer — the process exits and its supervisor restarts it — rather than silently dropping state. Because ClickHouse may already have accepted the batch before Redis failed, the replay can double-write into ClickHouse. The pipeline chooses "stall and replay" over "drop and continue."
+Redis and ClickHouse are written concurrently and their errors are joined: a Redis failure fails the whole batch, nothing is committed, and the batch is replayed. In practice a Redis outage stops the consumer — the process exits and its supervisor restarts it — rather than silently dropping state. Because ClickHouse may already have accepted the batch before Redis failed, the replay re-inserts the same `(symbol, timestamp, run_id, seq)` rows, which `ReplacingMergeTree` collapses instead of duplicating. The pipeline chooses "stall and replay" over "drop and continue."
 
 ### Backpressure
 

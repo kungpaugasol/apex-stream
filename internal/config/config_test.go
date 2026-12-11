@@ -10,6 +10,7 @@ func TestLoadKafkaAndFeedConfig(t *testing.T) {
 	t.Setenv("APEX_KAFKA_BROKERS", " a:9092 , ,b:9092 ")
 	t.Setenv("APEX_KAFKA_TOPIC", "market-data.trades")
 	t.Setenv("APEX_KAFKA_GROUP", "trades-consumer")
+	t.Setenv("APEX_RUN_ID", "run-2026-12-11")
 	t.Setenv("APEX_FEED_NETWORK", "tcp")
 	t.Setenv("APEX_FEED_ADDR", "feed.internal:7000")
 	t.Setenv("APEX_INGEST_BATCH_SIZE", "50")
@@ -25,6 +26,9 @@ func TestLoadKafkaAndFeedConfig(t *testing.T) {
 	}
 	if got, want := cfg.KafkaGroup, "trades-consumer"; got != want {
 		t.Errorf("KafkaGroup = %q, want %q", got, want)
+	}
+	if got, want := cfg.KafkaRunID, "run-2026-12-11"; got != want {
+		t.Errorf("KafkaRunID = %q, want %q", got, want)
 	}
 	if got, want := cfg.FeedNetwork, "tcp"; got != want {
 		t.Errorf("FeedNetwork = %q, want %q", got, want)
@@ -44,6 +48,7 @@ func TestLoadKafkaDefaults(t *testing.T) {
 	t.Setenv("APEX_KAFKA_BROKERS", "")
 	t.Setenv("APEX_KAFKA_TOPIC", "")
 	t.Setenv("APEX_KAFKA_GROUP", "")
+	t.Setenv("APEX_RUN_ID", "")
 	t.Setenv("APEX_FEED_NETWORK", "")
 	t.Setenv("APEX_FEED_ADDR", "")
 	t.Setenv("APEX_INGEST_BATCH_SIZE", "")
@@ -59,6 +64,9 @@ func TestLoadKafkaDefaults(t *testing.T) {
 	}
 	if got, want := cfg.KafkaGroup, "apex-consumer"; got != want {
 		t.Errorf("KafkaGroup = %q, want %q", got, want)
+	}
+	if got, want := cfg.KafkaRunID, ""; got != want {
+		t.Errorf("KafkaRunID = %q, want %q", got, want)
 	}
 	if got, want := cfg.FeedNetwork, "tcp"; got != want {
 		t.Errorf("FeedNetwork = %q, want %q", got, want)

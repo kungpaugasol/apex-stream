@@ -49,6 +49,7 @@ ENV APEX_HOST=0.0.0.0 \
     APEX_KAFKA_BROKERS=localhost:9092 \
     APEX_KAFKA_TOPIC=market-data.trades \
     APEX_KAFKA_GROUP=apex-consumer \
+    APEX_RUN_ID= \
     APEX_FEED_NETWORK=tcp \
     APEX_FEED_ADDR= \
     APEX_INGEST_BATCH_SIZE=100 \

@@ -16,10 +16,49 @@ distributed two-phase commit across the three stores.
 
 **Consequences.** A crash between a successful write and the offset commit
 replays the batch. Redis is idempotent (upsert of the latest trade per symbol),
-so replays are harmless there. ClickHouse is an append-only `MergeTree` table,
-so replays can produce duplicate rows and readers must deduplicate or tolerate
-them. Exactly-once would require end-to-end transactions or an idempotent write
-key; that cost was rejected for this throughput target.
+so replays are harmless there. ClickHouse identifies each event by
+`(symbol, timestamp, run_id, seq)` and uses
+`ReplacingMergeTree(ingested_at)`, so replaying the same Kafka record collapses
+onto the same key instead of appending a duplicate. Exactly-once would require
+end-to-end transactions or a synchronous idempotent write key; eventual
+collapsing was enough for this throughput target.
+
+## Event identity: run_id + seq
+
+**Context.** At-least-once delivery replays records after a crash, and a
+`MergeTree` keyed only by `(symbol, timestamp)` cannot tell a replay from a
+genuine second trade at the same timestamp.
+
+**Decision.** The ingest publisher stamps every record with a `run_id` and a
+monotonically increasing `seq` (per publisher process), both in the encoded
+protobuf `Trade` and in Kafka headers (`run_id`, `seq`, `x-produced-at-ns`).
+The ClickHouse sort key is `(symbol, timestamp, run_id, seq)` and the table is
+`ReplacingMergeTree(ingested_at)`, where `ingested_at` is the insert-time
+version. An exact-event replay therefore lands on the same sort key and is
+collapsed to one row.
+
+**Consequences.** Reconciliation must count event identities, not physical
+rows: `SELECT uniqExact(run_id, seq) FROM trades`. A raw `count()` can
+temporarily over-count until background merges run, so it is not a valid
+reconciliation signal. Setting `APEX_RUN_ID` lets operators pin identity across restarts; when
+it is empty the publisher generates a random run ID per process. Because `seq`
+restarts at 1 in every process, a new run must use a new `run_id`; reuse one
+only when replaying the same inputs.
+
+## Schema migration
+
+**Context.** `EnsureSchema` issues `CREATE TABLE IF NOT EXISTS`, which never
+alters an existing table.
+
+**Decision.** Treat the schema as code that requires a clean store when it
+changes. `make reset` tears down the Docker Compose stack with
+`down --volumes` so ClickHouse, Kafka, and Redis start empty.
+
+**Consequences.** Deploying this schema over an existing `trades` table leaves
+the old columns and engine in place, and inserts fail against the missing
+`run_id`/`seq`/`ingested_at` columns. Run `make reset` (or drop and recreate the
+table explicitly) before starting the new consumer. There is no in-place
+migration path yet.
 
 ## Offset commits: manual, after all sinks succeed
 

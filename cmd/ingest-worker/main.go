@@ -34,7 +34,7 @@ func run() error {
 		}
 	}()
 
-	publisher, err := kafka.NewPublisher(cfg.KafkaBrokers, cfg.KafkaTopic)
+	publisher, err := kafka.NewPublisherWithRunID(cfg.KafkaBrokers, cfg.KafkaTopic, cfg.KafkaRunID)
 	if err != nil {
 		return fmt.Errorf("create kafka publisher: %w", err)
 	}
@@ -49,6 +49,7 @@ func run() error {
 		"source", source,
 		"topic", cfg.KafkaTopic,
 		"brokers", cfg.KafkaBrokers,
+		"run_id", publisher.RunID(),
 	)
 
 	worker := ingest.NewWorker(feed, publisher,

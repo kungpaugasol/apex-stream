@@ -28,6 +28,8 @@ type Trade struct {
 	Price         float64                `protobuf:"fixed64,2,opt,name=price,proto3" json:"price,omitempty"`
 	Quantity      int64                  `protobuf:"varint,3,opt,name=quantity,proto3" json:"quantity,omitempty"`
 	Timestamp     *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=timestamp,proto3" json:"timestamp,omitempty"`
+	RunId         string                 `protobuf:"bytes,5,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	Seq           uint64                 `protobuf:"varint,6,opt,name=seq,proto3" json:"seq,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -90,16 +92,32 @@ func (x *Trade) GetTimestamp() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Trade) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *Trade) GetSeq() uint64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
 var File_proto_marketdata_v1_market_data_proto protoreflect.FileDescriptor
 
 const file_proto_marketdata_v1_market_data_proto_rawDesc = "" +
 	"\n" +
-	"%proto/marketdata/v1/market_data.proto\x12\rmarketdata.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x8b\x01\n" +
+	"%proto/marketdata/v1/market_data.proto\x12\rmarketdata.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xb4\x01\n" +
 	"\x05Trade\x12\x16\n" +
 	"\x06symbol\x18\x01 \x01(\tR\x06symbol\x12\x14\n" +
 	"\x05price\x18\x02 \x01(\x01R\x05price\x12\x1a\n" +
 	"\bquantity\x18\x03 \x01(\x03R\bquantity\x128\n" +
-	"\ttimestamp\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\ttimestampBIZGgithub.com/kungpaugasol/apex-stream/internal/marketdata/v1;marketdatav1b\x06proto3"
+	"\ttimestamp\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\ttimestamp\x12\x15\n" +
+	"\x06run_id\x18\x05 \x01(\tR\x05runId\x12\x10\n" +
+	"\x03seq\x18\x06 \x01(\x04R\x03seqBIZGgithub.com/kungpaugasol/apex-stream/internal/marketdata/v1;marketdatav1b\x06proto3"
 
 var (
 	file_proto_marketdata_v1_market_data_proto_rawDescOnce sync.Once

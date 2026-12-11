@@ -21,6 +21,7 @@ type Config struct {
 	KafkaBrokers []string
 	KafkaTopic   string
 	KafkaGroup   string
+	KafkaRunID   string
 	FeedNetwork  string
 	FeedAddr     string
 	IngestBatch  int
@@ -53,6 +54,7 @@ func Load() Config {
 		KafkaBrokers: getEnvCSV("APEX_KAFKA_BROKERS", []string{"localhost:9092"}),
 		KafkaTopic:   getEnv("APEX_KAFKA_TOPIC", "market-data.trades"),
 		KafkaGroup:   getEnv("APEX_KAFKA_GROUP", "apex-consumer"),
+		KafkaRunID:   getEnv("APEX_RUN_ID", ""),
 		FeedNetwork:  getEnv("APEX_FEED_NETWORK", "tcp"),
 		FeedAddr:     getEnv("APEX_FEED_ADDR", ""),
 		IngestBatch:  getEnvInt("APEX_INGEST_BATCH_SIZE", 100),
