@@ -1,0 +1,274 @@
+# Grafana alert rules for the Apex Stream pipeline.
+#
+# Every expression is a `bool` comparison so Grafana always receives a 0/1
+# series instead of dropping the rule into NoData when a condition is healthy.
+# `or vector(0)` covers the startup window before the first scrape. The
+# condition node (refId C) is a threshold > 0.5, i.e. "the boolean is true".
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: apex-stream-failure-signals
+    folder: Apex
+    interval: 1m
+    rules:
+      - uid: apex-lag-growing
+        title: Lag growing for 5m
+        condition: C
+        for: 5m
+        noDataState: NoData
+        execErrState: Error
+        labels:
+          severity: warning
+          component: consumer
+        annotations:
+          summary: Consumer lag is higher than it was five minutes ago.
+          description: >-
+            max(apex_consumer_lag_max_records) has increased relative to its
+            value five minutes earlier for the whole evaluation window. The
+            consumer is not keeping up with the feed. See
+            docs/runbook.md#lag-spike.
+          runbook_url: docs/runbook.md#lag-spike
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              editorMode: code
+              expr: >-
+                (max(apex_consumer_lag_max_records{group="apex-consumer"})
+                - max(apex_consumer_lag_max_records{group="apex-consumer"} offset 5m))
+                > bool 0
+                or vector(0)
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              reducer: last
+              refId: B
+              type: reduce
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params: [0.5]
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params: []
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: B
+              refId: C
+              type: threshold
+
+      - uid: apex-sustained-errors
+        title: Sustained consumer or ingest errors
+        condition: C
+        for: 5m
+        noDataState: NoData
+        execErrState: Error
+        labels:
+          severity: warning
+          component: pipeline
+        annotations:
+          summary: Consumer or ingest errors are sustained above 3/min.
+          description: >-
+            The combined rate of fetch, decode, write, commit, and ingest
+            errors has stayed above 0.05/s for five minutes. Decode errors are
+            expected only during a bounded poison-pill test. See
+            docs/runbook.md.
+          runbook_url: docs/runbook.md
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              editorMode: code
+              expr: >-
+                ((sum(rate(apex_consumer_errors_total[5m])) or vector(0))
+                + (sum(rate(apex_ingest_errors_total[5m])) or vector(0)))
+                > bool 0.05
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              reducer: last
+              refId: B
+              type: reduce
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params: [0.5]
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params: []
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: B
+              refId: C
+              type: threshold
+
+      - uid: apex-consumer-up-eq-0
+        title: Consumer target is down
+        condition: C
+        for: 1m
+        noDataState: Alerting
+        execErrState: Error
+        labels:
+          severity: critical
+          component: consumer
+        annotations:
+          summary: Prometheus cannot scrape the consumer (up == 0).
+          description: >-
+            up{job="consumer"} is zero or the target disappeared. The consumer
+            process, its /metrics port, or its container is down. See
+            docs/runbook.md.
+          runbook_url: docs/runbook.md
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              editorMode: code
+              expr: up{job="consumer"} == bool 0
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              reducer: last
+              refId: B
+              type: reduce
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params: [0.5]
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params: []
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: B
+              refId: C
+              type: threshold
+
+      - uid: apex-producing-not-committing
+        title: Producing but not committing
+        condition: C
+        for: 2m
+        noDataState: NoData
+        execErrState: Error
+        labels:
+          severity: critical
+          component: consumer
+        annotations:
+          summary: Ingest is publishing but the consumer commits nothing.
+          description: >-
+            Ingest publish rate is non-zero while the committed-record rate is
+            zero for two minutes. The consumer is stalled on a sink, failing to
+            commit, or stuck in a rebalance. See docs/runbook.md.
+          runbook_url: docs/runbook.md
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              editorMode: code
+              expr: >-
+                ((sum(rate(apex_ingest_trades_published_total[2m])) or vector(0))
+                > bool 0)
+                * ((sum(rate(apex_consumer_records_committed_total[2m])) or vector(0))
+                == bool 0)
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              range: false
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              reducer: last
+              refId: B
+              type: reduce
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params: [0.5]
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params: []
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: B
+              refId: C
+              type: threshold

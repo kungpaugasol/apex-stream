@@ -174,6 +174,20 @@ var (
 		},
 		[]string{"source", "topic"},
 	)
+
+	// ConsumerDuplicateRatio is sampled from ClickHouse, not the consumer loop:
+	// only the store can see replays that were written before an uncommitted
+	// batch was redelivered. Background merges can hide rows, so it is an
+	// estimate over a sliding window, not the correctness gate.
+	ConsumerDuplicateRatio = promauto.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: "apex",
+			Subsystem: "consumer",
+			Name:      "duplicate_ratio",
+			Help:      "Estimated share of physical ClickHouse rows that collapse to a distinct event identity over a sliding window.",
+		},
+		[]string{"window"},
+	)
 )
 
 func Handler() http.Handler {

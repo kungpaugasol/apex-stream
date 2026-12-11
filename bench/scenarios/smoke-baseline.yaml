@@ -1,0 +1,13 @@
+name: smoke-baseline
+seed: 11
+rate: 200
+duration: 20s
+count: 0
+symbols: 10
+partitions: 6
+batch: 100
+warmup: 2s
+shape: steady
+chaos: none
+poison_count: 0
+start_time: "2026-01-01T00:00:00Z"

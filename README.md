@@ -17,7 +17,7 @@ flowchart LR
 - **Ingestion:** Kafka topics carry the raw feeds. Workers join a consumer group, so partitions are processed in parallel.
 - **Processing:** Go workers consume the raw streams, apply validation rules, and manage state in Redis.
 - **Storage:** ClickHouse, a columnar database suited to time-series analytical queries and real-time reporting.
-- **Environment:** The full stack is containerized and orchestrated with Docker Compose.
+- **Environment:** The reference stack runs on Docker Compose; each service is a plain Go binary that can also run outside it.
 
 ## Tech Stack
 
@@ -132,6 +132,41 @@ in `ReplacingMergeTree` are not counted as loss.
 measured throughput window. With `ramp`, `--count` sets the total peak-scheduled
 records and the window stretches to `count / (0.6 × rate)`.
 
+## Performance & reliability
+
+The performance contract is one command. It resets volumes, runs the
+deterministic baseline, reconciles Kafka against ClickHouse identities, and
+writes a manifest that can be compared:
+
+```bash
+make bench3 ARGS=baseline
+make bench-vs-baseline ARGS=bench/results/<timestamp>-baseline
+```
+
+The committed reference and the dashboard screenshot live in
+[`docs/benchmarks/`](docs/benchmarks/). Methodology, the reproducibility
+contract, host envelope, and the hardware-variance limits are in
+[`docs/load-testing.md`](docs/load-testing.md).
+
+Reliability is gated the same way. `make test-failure` drives the YAML chaos
+timelines on a full stack and fails on any reconciliation loss or a lag that
+misses its deadline; [`docs/runbook.md`](docs/runbook.md) is the on-call path
+for lag spikes, Redis or ClickHouse outages, broker failover, poison pills, and
+replay/dedup.
+
+Grafana provisions a committed dashboard and four alerts from code:
+
+- Panels: ingest/consume rate, e2e p50/p95/p99, per-partition lag, max lag,
+  in-flight records, errors by stage, sink write latency, process restarts, and
+  duplicate rate.
+- Alerts: lag growing for 5m, sustained errors, consumer target down, and
+  producing without committing.
+
+The nightly `bench-smoke` workflow runs short baseline, Redis-down, and poison
+scenarios, executes the invariant checker, and uploads the manifest, Prometheus
+snapshot, logs, and dashboard JSON as artifacts. It is a regression smoke test;
+the reference numbers come from the full baseline on the documented host.
+
 ## Failure injection (Phase 4)
 
 Failure scenarios are data, not ad-hoc shell. Each YAML timeline under
@@ -177,7 +212,13 @@ Docker must be running locally.
 
 ## CI/CD
 
-GitHub Actions runs the test suite on changes, with release protection on the main branch.
+Pull-request CI is unchanged: `gofmt`, `go vet`, the race-enabled Go test suite,
+and `golangci-lint` run on every push and pull request. The chaos and
+benchmark suites are excluded from PR CI because they need a full Docker stack;
+`make check` still vets the chaos-tagged code, and a nightly `bench-smoke`
+workflow runs the short baseline, Redis-down, and poison scenarios plus the
+invariant checker. See [`.github/workflows/ci.yml`](.github/workflows/ci.yml)
+and [`.github/workflows/bench-smoke.yml`](.github/workflows/bench-smoke.yml).
 
 ## Trade-offs & Failure Modes
 
@@ -207,4 +248,8 @@ Every service exposes `/metrics` and `/healthz` on `APEX_METRICS_ADDR` (default 
 - `apex_consumer_lag_max_records{group,topic}` — the largest partition lag for the topic.
 - `apex_consumer_inflight_records{group,topic}` — records polled but not yet committed.
 
-Latency and backpressure are measured with `apex_consumer_e2e_latency_seconds{topic}` (derived from the producer's `x-produced-at-ns` header), `apex_consumer_write_duration_seconds{writer}` per sink dispatch, and `apex_ingest_publish_duration_seconds{source,topic}`. These are exported alongside `apex_consumer_records_total{topic}`, `apex_consumer_records_committed_total{group}`, and per-stage `apex_consumer_errors_total{stage}`. Alert on sustained lag growth, rising end-to-end latency, and `errors_total{stage="write"|"commit"}` as the early signals of the failure modes above.
+Latency and backpressure are measured with `apex_consumer_e2e_latency_seconds{topic}` (derived from the producer's `x-produced-at-ns` header), `apex_consumer_write_duration_seconds{writer}` per sink dispatch, and `apex_ingest_publish_duration_seconds{source,topic}`. These are exported alongside `apex_consumer_records_total{topic}`, `apex_consumer_records_committed_total{group}`, and per-stage `apex_consumer_errors_total{stage}`.
+
+Replay pressure is exported as `apex_consumer_duplicate_ratio{window}`: the consumer periodically samples `count()` versus `uniqExact(run_id, seq)` in ClickHouse over a trailing window. It is an estimate because merges can erase the physical evidence; the reconciliation gate over the whole run is authoritative. Process restarts are derived from `process_start_time_seconds`, so no custom counter is required.
+
+Grafana provisions the dashboard and alert rules from `deploy/grafana/`. The committed panels are ingest rate, consume rate, e2e p50/p95/p99, per-partition lag, max lag, in-flight records, errors by stage, sink write latency, process restarts, and duplicate rate. The alerts cover sustained lag growth, sustained errors, a down consumer target, and producing without committing. See [`docs/load-testing.md`](docs/load-testing.md) for the measurement contract and [`docs/runbook.md`](docs/runbook.md) for the response path.

@@ -123,6 +123,36 @@ func (w *Writer) ExactEventCountSQL() string {
 	return "SELECT uniqExact(run_id, seq) FROM " + w.table
 }
 
+// DuplicateRatio returns the share of physical rows in the trailing window that
+// are extra copies of an already-present event identity. Background merges
+// eventually collapse those rows, so this is a live estimate of replay pressure
+// rather than the correctness gate; reconciliation still uses uniqExact over
+// the whole run.
+func (w *Writer) DuplicateRatio(ctx context.Context, window time.Duration) (float64, error) {
+	if window <= 0 {
+		return 0, errors.New("clickhouse: duplicate window must be positive")
+	}
+	since := time.Now().UTC().Add(-window)
+	var rows, unique uint64
+	row := w.conn.QueryRow(ctx,
+		"SELECT count(), uniqExact(run_id, seq) FROM "+w.table+" WHERE ingested_at >= ?",
+		since,
+	)
+	if err := row.Scan(&rows, &unique); err != nil {
+		return 0, fmt.Errorf("clickhouse: sample duplicate ratio: %w", err)
+	}
+	return duplicateRatio(rows, unique), nil
+}
+
+// duplicateRatio computes (rows-unique)/rows, tolerating empty and fully
+// collapsed windows.
+func duplicateRatio(rows, unique uint64) float64 {
+	if rows == 0 || unique >= rows {
+		return 0
+	}
+	return float64(rows-unique) / float64(rows)
+}
+
 // WriteTrades inserts all trades in a single prepared batch. The batch is
 // validated up front so an invalid trade rejects the whole batch before
 // anything is prepared, and any append or send failure aborts the batch so

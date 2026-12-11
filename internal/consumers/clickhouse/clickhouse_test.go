@@ -251,3 +251,24 @@ func TestCloseClosesConnection(t *testing.T) {
 		t.Error("connection was not closed")
 	}
 }
+
+func TestDuplicateRatio(t *testing.T) {
+	tests := []struct {
+		name   string
+		rows   uint64
+		unique uint64
+		want   float64
+	}{
+		{name: "empty", rows: 0, unique: 0, want: 0},
+		{name: "no duplicates", rows: 100, unique: 100, want: 0},
+		{name: "one replay", rows: 101, unique: 100, want: 1.0 / 101.0},
+		{name: "fully collapsed", rows: 100, unique: 120, want: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := duplicateRatio(tt.rows, tt.unique); got != tt.want {
+				t.Errorf("duplicateRatio(%d, %d) = %v, want %v", tt.rows, tt.unique, got, tt.want)
+			}
+		})
+	}
+}

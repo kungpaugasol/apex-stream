@@ -1,0 +1,13 @@
+name: smoke-poison
+seed: 13
+rate: 200
+duration: 30s
+count: 0
+symbols: 10
+partitions: 6
+batch: 100
+warmup: 2s
+shape: steady
+chaos: none
+poison_count: 3
+start_time: "2026-01-01T00:00:00Z"

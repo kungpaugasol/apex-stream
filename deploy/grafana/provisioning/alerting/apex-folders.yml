@@ -1,0 +1,7 @@
+# Ensure the alert folder exists before the rule group loads. The dashboard
+# provider uses the same folder name, so rules and panels land together.
+apiVersion: 1
+
+folders:
+  - orgId: 1
+    title: Apex

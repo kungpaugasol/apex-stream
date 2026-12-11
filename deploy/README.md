@@ -75,8 +75,14 @@ make reset         # stop + drop volumes (clean Kafka/ClickHouse)
 `make bench-smoke`, and `make chaos` activate that profile, start the feed, run,
 heal the toxics, wait for lag to drain, and write a summary.
 
-Grafana auto-provisions the committed "Apex Stream" dashboard
-(`deploy/grafana/dashboards/apex.json`) from the `prometheus` datasource.
+Grafana auto-provisions the committed "Apex Stream — Pipeline Health" dashboard
+(`deploy/grafana/dashboards/apex.json`) from the `prometheus` datasource, plus
+the four failure-signal alert rules in
+`deploy/grafana/provisioning/alerting/apex-alerts.yml`: lag growing for 5m,
+sustained errors, consumer target down, and producing without committing. The
+measurement contract and committed baseline are documented in
+[`docs/load-testing.md`](../docs/load-testing.md) and
+[`docs/benchmarks/`](../docs/benchmarks/).
 
 ## Bench harness
 

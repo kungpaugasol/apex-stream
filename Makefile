@@ -1,4 +1,4 @@
-.PHONY: check test-e2e proto up down reset observe bench bench-smoke chaos bench-compare test-chaos test-failure chaos-vet chaos-lint bench3 benchcmp
+.PHONY: check test-e2e proto up down reset observe bench bench-smoke chaos bench-compare test-chaos test-failure chaos-vet chaos-lint bench3 benchcmp bench-vs-baseline
 
 # Pin the protobuf Go generator so regenerated code is reproducible.
 PROTOC ?= protoc
@@ -117,3 +117,12 @@ bench3:
 # Compare two manifest.json files (or run directories).
 benchcmp:
 	go run ./cmd/benchcmp $(ARGS)
+
+# Compare one run against the committed reference manifest in docs/benchmarks.
+# Pass a manifest path or a run directory: make bench-vs-baseline ARGS=bench/results/<run>
+bench-vs-baseline:
+	@test -n "$(ARGS)" || { \
+		echo "usage: make bench-vs-baseline ARGS=bench/results/<timestamp>-<scenario>"; \
+		exit 2; \
+	}
+	go run ./cmd/benchcmp docs/benchmarks/baseline/manifest.json $(ARGS)

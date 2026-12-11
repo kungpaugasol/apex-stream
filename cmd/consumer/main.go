@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/kungpaugasol/apex-stream/internal/config"
 	"github.com/kungpaugasol/apex-stream/internal/consumers"
@@ -77,6 +79,8 @@ func run() error {
 		"redis", cfg.RedisAddr,
 		"clickhouse_table", cfg.ClickHouseTable,
 	)
+	go sampleDuplicateRatio(ctx, clickhouseWriter,
+		cfg.ClickHouseDuplicateWindow, cfg.ClickHouseDuplicateInterval, logger)
 
 	consumer, err := kafka.NewConsumer(
 		kafka.Config{
@@ -102,4 +106,37 @@ func run() error {
 	}
 	logger.Info("consumer stopped")
 	return nil
+}
+
+// sampleDuplicateRatio periodically publishes the ClickHouse replay estimate.
+// It never blocks the consume loop: a slow or unavailable store logs at debug
+// level and the next tick retries. The gauge is an observability signal, not a
+// correctness gate; reconciliation remains the authority on loss.
+func sampleDuplicateRatio(ctx context.Context, writer *clickhouse.Writer, window, interval time.Duration, logger *slog.Logger) {
+	if interval <= 0 || window <= 0 {
+		return
+	}
+	label := window.String()
+	sample := func() {
+		sampleCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		ratio, err := writer.DuplicateRatio(sampleCtx, window)
+		if err != nil {
+			logger.Debug("duplicate ratio sample failed", "err", err)
+			return
+		}
+		metrics.ConsumerDuplicateRatio.WithLabelValues(label).Set(ratio)
+	}
+
+	sample()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			sample()
+		}
+	}
 }

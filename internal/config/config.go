@@ -34,10 +34,12 @@ type Config struct {
 	ClickHouseDSN   string
 	ClickHouseTable string
 
-	ClickHouseMaxOpenConns    int
-	ClickHouseMaxIdleConns    int
-	ClickHouseConnMaxLifetime time.Duration
-	ClickHouseDialTimeout     time.Duration
+	ClickHouseMaxOpenConns      int
+	ClickHouseMaxIdleConns      int
+	ClickHouseConnMaxLifetime   time.Duration
+	ClickHouseDialTimeout       time.Duration
+	ClickHouseDuplicateWindow   time.Duration
+	ClickHouseDuplicateInterval time.Duration
 }
 
 func Load() Config {
@@ -67,10 +69,12 @@ func Load() Config {
 		ClickHouseDSN:   getEnv("APEX_CLICKHOUSE_DSN", "clickhouse://localhost:9000"),
 		ClickHouseTable: getEnv("APEX_CLICKHOUSE_TABLE", "trades"),
 
-		ClickHouseMaxOpenConns:    getEnvInt("APEX_CLICKHOUSE_MAX_OPEN_CONNS", 8),
-		ClickHouseMaxIdleConns:    getEnvInt("APEX_CLICKHOUSE_MAX_IDLE_CONNS", 4),
-		ClickHouseConnMaxLifetime: getEnvDuration("APEX_CLICKHOUSE_CONN_MAX_LIFETIME", time.Hour),
-		ClickHouseDialTimeout:     getEnvDuration("APEX_CLICKHOUSE_DIAL_TIMEOUT", 5*time.Second),
+		ClickHouseMaxOpenConns:      getEnvInt("APEX_CLICKHOUSE_MAX_OPEN_CONNS", 8),
+		ClickHouseMaxIdleConns:      getEnvInt("APEX_CLICKHOUSE_MAX_IDLE_CONNS", 4),
+		ClickHouseConnMaxLifetime:   getEnvDuration("APEX_CLICKHOUSE_CONN_MAX_LIFETIME", time.Hour),
+		ClickHouseDialTimeout:       getEnvDuration("APEX_CLICKHOUSE_DIAL_TIMEOUT", 5*time.Second),
+		ClickHouseDuplicateWindow:   getEnvDuration("APEX_CLICKHOUSE_DUPLICATE_WINDOW", 5*time.Minute),
+		ClickHouseDuplicateInterval: getEnvDuration("APEX_CLICKHOUSE_DUPLICATE_INTERVAL", 30*time.Second),
 	}
 }
 

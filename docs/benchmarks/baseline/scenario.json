@@ -1,0 +1,15 @@
+{
+  "batch": 100,
+  "compose_hash": "4bf820e4976caa7c1969922fc9dbd637c32d0955221f6894ca39e35a04a6f440",
+  "count": 0,
+  "duration": "2m0s",
+  "git_sha": "3b69735",
+  "partitions": 6,
+  "rate": 2000,
+  "scenario_hash": "d4b1e22e062b3ac31403fb997a35d6f4f08be5845a38a6e876746316c83fe52f",
+  "seed": 1,
+  "shape": "steady",
+  "start_time": "2026-01-01T00:00:00Z",
+  "symbols": null,
+  "warmup": "5s"
+}

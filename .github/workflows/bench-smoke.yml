@@ -1,0 +1,101 @@
+name: Bench smoke
+
+on:
+  schedule:
+    # Nightly, after the regular CI window. The workload is short and low-rate
+    # so it fits a standard GitHub-hosted runner.
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-smoke-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    name: smoke / ${{ matrix.scenario }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scenario: smoke-baseline
+            expect_poison: 0
+            expect_restarts: 0
+            max_duplicate_ratio: "0.01"
+          - scenario: smoke-redis-down
+            expect_poison: 0
+            expect_restarts: 1
+            max_duplicate_ratio: "0.10"
+          - scenario: smoke-poison
+            expect_poison: 3
+            expect_restarts: 0
+            max_duplicate_ratio: "0.01"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Run short smoke bench
+        run: |
+          set -o pipefail
+          APEX_BENCH_RESET=1 scripts/bench.sh "${{ matrix.scenario }}" 2>&1 | tee bench-run.log
+
+      - name: Locate run artifacts
+        if: always()
+        run: |
+          shopt -s nullglob
+          dirs=(bench/results/*-${{ matrix.scenario }})
+          if [ ${#dirs[@]} -gt 0 ]; then
+            run_dir="$(ls -dt "${dirs[@]}" | head -n1)"
+          else
+            run_dir="bench/results/missing-${{ matrix.scenario }}"
+            mkdir -p "$run_dir"
+          fi
+          echo "RUN_DIR=$run_dir" >> "$GITHUB_ENV"
+
+      - name: Snapshot Prometheus metrics
+        if: always()
+        run: |
+          python3 scripts/metrics-snapshot.py --window 1h --out "$RUN_DIR/metrics.json"
+
+      - name: Run invariant checker
+        if: always()
+        env:
+          EXPECT_POISON: "${{ matrix.expect_poison }}"
+          EXPECT_RESTARTS: "${{ matrix.expect_restarts }}"
+          MAX_DUPLICATE_RATIO: "${{ matrix.max_duplicate_ratio }}"
+        run: |
+          extra=()
+          if [ "${EXPECT_RESTARTS:-0}" -gt 0 ]; then
+            extra+=(--expect-restarts "$EXPECT_RESTARTS")
+          fi
+          if [ "${EXPECT_POISON:-0}" -gt 0 ]; then
+            extra+=(--expect-poison "$EXPECT_POISON")
+          fi
+          python3 scripts/invariant-check.py "$RUN_DIR" \
+            --require-recovery \
+            --max-duplicate-ratio "$MAX_DUPLICATE_RATIO" \
+            "${extra[@]}"
+
+      - name: Upload bench artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bench-smoke-${{ matrix.scenario }}
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            ${{ env.RUN_DIR }}/manifest.json
+            ${{ env.RUN_DIR }}/summary.md
+            ${{ env.RUN_DIR }}/scenario.json
+            ${{ env.RUN_DIR }}/schedule.jsonl
+            ${{ env.RUN_DIR }}/metrics.json
+            ${{ env.RUN_DIR }}/invariants.json
+            ${{ env.RUN_DIR }}/logs/
+            bench-run.log
+            deploy/grafana/dashboards/apex.json

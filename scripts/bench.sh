@@ -51,6 +51,10 @@ BATCH="${BATCH:-100}"
 WARMUP="${WARMUP:-0s}"
 SHAPE="${SHAPE:-steady}"
 START_TIME="${START_TIME:-2026-01-01T00:00:00Z}"
+# Scenarios may declare `chaos:` and `poison_count:` directly. Older scenario
+# files fall back to the name-based mapping below.
+CHAOS="${CHAOS:-auto}"
+POISON_COUNT="${POISON_COUNT:-0}"
 
 DURATION_SECONDS="$(python3 -c 'import sys; print(int(float(sys.argv[1].rstrip("s"))))' "$DURATION" 2>/dev/null || echo 0)"
 if [ "$DURATION_SECONDS" -le 0 ]; then
@@ -136,13 +140,15 @@ wait_clickhouse_exact() {
 }
 
 # Map scenario names onto the Phase 2 chaos scenarios where one exists.
-case "$NAME" in
-  baseline | burst | soak | poison) CHAOS=none ;;
-  redis-down) CHAOS=redis-down ;;
-  clickhouse-slow) CHAOS=clickhouse-slow ;;
-  broker-failover) CHAOS=kafka-latency ;;
-  *) CHAOS=none ;;
-esac
+if [ "$CHAOS" = "auto" ]; then
+  case "$NAME" in
+    baseline | burst | soak | poison | smoke-baseline | smoke-poison) CHAOS=none ;;
+    redis-down | smoke-redis-down) CHAOS=redis-down ;;
+    clickhouse-slow) CHAOS=clickhouse-slow ;;
+    broker-failover) CHAOS=kafka-latency ;;
+    *) CHAOS=none ;;
+  esac
+fi
 
 echo "==> scenario: $NAME ($SCENARIO_FILE)"
 echo "==> rate=$RATE/s duration=$DURATION count=$COUNT shape=$SHAPE warmup=$WARMUP"
@@ -159,7 +165,7 @@ echo "==> bringing up the stack"
 # loadgen/ingest live under the `bench` profile, so the core `up --build` above
 # skips them. Build them explicitly or a stale image silently runs instead.
 echo "==> building bench profile images"
-"${COMPOSE[@]}" --profile bench build loadgen ingest >/dev/null
+"${COMPOSE[@]}" --profile bench build loadgen ingest poison >/dev/null
 
 echo "==> waiting for the stack"
 wait_healthy kafka 180
@@ -195,6 +201,7 @@ export APEX_BENCH_BATCH="$BATCH"
 export APEX_BENCH_WARMUP="$WARMUP"
 export APEX_BENCH_SHAPE="$SHAPE"
 export APEX_BENCH_START_TIME="$START_TIME"
+export APEX_POISON_COUNT="$POISON_COUNT"
 export APEX_BENCH_GIT_SHA="$GIT_SHA"
 export APEX_BENCH_IMAGE_DIGESTS="$(collect_image_digests)"
 export APEX_BENCH_COMPOSE_HASH="$COMPOSE_HASH"
@@ -207,11 +214,25 @@ wait_healthy loadgen 60
 echo "==> starting ingest"
 "${COMPOSE[@]}" --profile bench up -d --force-recreate --no-deps ingest >/dev/null
 
+POISON_PID=""
+if [ "$POISON_COUNT" -ge 1 ] 2>/dev/null; then
+  echo "==> scheduling $POISON_COUNT poison record(s) after 15s"
+  (
+    sleep 15
+    "${COMPOSE[@]}" --profile bench up -d --force-recreate --no-deps poison >/dev/null
+  ) &
+  POISON_PID=$!
+fi
+
 echo "==> load in progress (timeout ${LOAD_TIMEOUT}s)"
 wait_completed loadgen "$LOAD_TIMEOUT" || echo "warning: loadgen did not finish cleanly" >&2
 if ! wait_completed ingest 90; then
   echo "==> ingest did not exit after feed end; stopping it" >&2
   "${COMPOSE[@]}" --profile bench stop ingest >/dev/null 2>&1 || true
+fi
+if [ -n "$POISON_PID" ]; then
+  wait "$POISON_PID" || true
+  wait_completed poison 60 || echo "warning: poison injector did not finish cleanly" >&2
 fi
 
 echo "==> healing toxics"
@@ -261,7 +282,8 @@ CH_UNIQ="$(printf '%s' "${CH_UNIQ:-0}" | tr -dc '0-9')"
 P50="$P50" P95="$P95" P99="$P99" LAG_PEAK="$LAG_PEAK" \
 CH_ROWS="$CH_ROWS" CH_UNIQ="$CH_UNIQ" RECOVERED="$RECOVERED" \
 NAME="$NAME" SCENARIO_HASH="$SCENARIO_HASH" COMPOSE_HASH="$COMPOSE_HASH" \
-GIT_SHA="$GIT_SHA" OUT="$OUT" python3 - <<'PY'
+GIT_SHA="$GIT_SHA" OUT="$OUT" POISON_COUNT="$POISON_COUNT" \
+APEX_BENCH_MODE="${APEX_BENCH_MODE:-scenario}" python3 - <<'PY'
 import json, math, os
 
 out = os.environ["OUT"]
@@ -301,6 +323,10 @@ manifest["reconciliation"] = {
     "delta": delta,
 }
 manifest["duplicate_rate"] = ((rows - uniq) / rows) if rows > 0 else 0.0
+manifest["scenario"] = os.environ["NAME"]
+manifest["mode"] = os.environ.get("APEX_BENCH_MODE", "scenario")
+manifest["recovered"] = os.environ.get("RECOVERED", "false").lower() in ("1", "true", "yes")
+manifest["poison_records"] = integer("POISON_COUNT")
 
 # The loadgen container wrote this file as nonroot, so the host cannot truncate
 # it in place. Removing it is allowed because the run directory is host-owned
@@ -341,6 +367,7 @@ lines = [
     f"| clickhouse uniq | {recon['clickhouse_uniq']} |",
     f"| reconciliation delta | {recon['delta']} |",
     f"| duplicate rate | {dupe:.6f} |",
+    f"| poison records | {integer('POISON_COUNT')} |",
     f"| recovered (lag=0) | {recovered} |",
     "",
 ]

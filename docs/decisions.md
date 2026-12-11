@@ -95,14 +95,20 @@ memory growth. A single slow sink throttles the whole consumer group.
 
 ## Consumer lag monitoring
 
-**Decision.** Export polled and committed counters plus per-stage error counters
-(`apex_consumer_records_total`, `apex_consumer_records_committed_total`,
-`apex_consumer_errors_total`).
+**Decision.** Export polled and committed counters, per-stage error counters,
+and true broker lag gauges (`apex_consumer_records_total`,
+`apex_consumer_records_committed_total`, `apex_consumer_errors_total`,
+`apex_consumer_lag_records`, `apex_consumer_lag_max_records`,
+`apex_consumer_inflight_records`). Sample replay pressure from ClickHouse as
+`apex_consumer_duplicate_ratio`. Provision the dashboard and alert rules from
+code so the signals on call are the ones the code exports.
 
 **Consequences.** Drift between polled and committed records approximates
-in-flight work, but true lag is the broker's log-end offset minus the committed
-offset. Scrape that from a Kafka exporter or add a dedicated gauge, and alert on
-sustained lag growth and on write/commit failures.
+in-flight work; true lag is the broker's log-end offset minus the committed
+offset, and the Kafka exporter is an independent cross-check. Lag growth,
+sustained errors, a down consumer, and producing-without-committing are the
+four alerting gates. The duplicate ratio is an estimate because merges can hide
+physical rows; reconciliation over the whole run remains the correctness gate.
 
 ## Testing and CI
 
@@ -113,7 +119,9 @@ request.
 
 **Consequences.** The e2e test needs a running Docker daemon and is kept in a
 separate `tests/` package and a dedicated `test-e2e` Make target so the fast
-unit suite stays hermetic.
+unit suite stays hermetic. A nightly `bench-smoke` workflow runs the short
+baseline, Redis-down, and poison scenarios, applies the invariant checker, and
+uploads the run artifacts; it is separate from PR CI on purpose.
 
 ## Failure injection: YAML timelines, reconciliation as the gate
 
