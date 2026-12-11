@@ -1,0 +1,50 @@
+# Apex Stream scrape configuration (Phase 2).
+#
+# Reference host (same envelope as deploy/compose.yaml):
+#   - 8 vCPU x86_64, 31 GiB RAM, local SSD
+#   - CachyOS, Linux 7.3.7, Docker 29.10, Compose 5.8
+#
+# A 5s interval matches the consumer's own lag sampling cadence, so the
+# dashboard and Prometheus agree about when a lag spike happened. Everything is
+# scraped over the compose network; nothing is exposed publicly.
+
+global:
+  scrape_interval: 5s
+  scrape_timeout: 4s
+  evaluation_interval: 5s
+  external_labels:
+    stack: apex-stream
+
+scrape_configs:
+  # Consumer lag, throughput, end-to-end latency, per-sink write latency.
+  - job_name: consumer
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["consumer:9090"]
+        labels:
+          service: consumer
+
+  # Feed read/publish throughput and publish latency.
+  - job_name: ingest
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["ingest:9090"]
+        labels:
+          service: ingest
+
+  # apex-stream serves /metrics on its HTTP port, not the worker metrics port.
+  - job_name: apex
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["apex-stream:8080"]
+        labels:
+          service: apex-stream
+
+  # Broker-side consumer-group lag, scraped straight off the INTERNAL listener.
+  # This is the cross-check for apex_consumer_lag_max_records.
+  - job_name: kafka-exporter
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["kafka-exporter:9308"]
+        labels:
+          service: kafka-exporter

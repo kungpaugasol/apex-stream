@@ -1,0 +1,15 @@
+# Grafana dashboard provisioning for the Apex Stream stack.
+# Dashboards live in deploy/grafana/dashboards and are committed as code.
+apiVersion: 1
+
+providers:
+  - name: apex
+    orgId: 1
+    folder: Apex
+    type: file
+    disableDeletion: false
+    allowUiUpdates: false
+    updateIntervalSeconds: 10
+    options:
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: false

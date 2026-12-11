@@ -58,11 +58,33 @@ tables are created with `CREATE TABLE IF NOT EXISTS`, so schema changes require
 `make reset` (or an explicit `DROP TABLE`) before restarting the consumer.
 
 Each container image builds a single service via the `SERVICE` build argument
-(`apex-stream`, `consumer`, or `ingest-worker`):
+(`apex-stream`, `consumer`, `ingest-worker`, or `loadgen`):
 
 ```bash
 docker build --build-arg SERVICE=ingest-worker -t apex-stream/ingest-worker .
 ```
+
+## Reproducible stack (Phase 2)
+
+The full system, observability, and fault injection live in [`deploy/`](deploy/).
+Every application connects to Kafka, Redis, and ClickHouse through Toxiproxy, so
+baseline and chaos runs share the same network path.
+
+```bash
+make up            # build + start core stack
+make observe       # print Grafana/Prometheus/Toxiproxy URLs
+make bench-smoke   # short bench (~10k events)
+make bench         # full bench (240k events, 2000/s)
+make chaos SCENARIO=kafka-latency
+make test-chaos    # recovery + no-loss assertions across scenarios
+make bench-compare
+make down          # stop, keep volumes
+make reset         # stop + drop volumes
+```
+
+Bench summaries are written under `deploy/bench/results/`. See
+[`deploy/README.md`](deploy/README.md) for the host spec, service limits,
+topology, reconciliation model, and scenario list.
 
 Design decisions and the reasoning behind the at-least-once semantics are
 recorded in [docs/decisions.md](docs/decisions.md).

@@ -19,5 +19,11 @@ vendor/
 
 # Build output
 /apex-stream
+/loadgen
+/healthcheck
 /bin/
 /dist/
+
+# Python tooling caches (bench harness)
+__pycache__/
+*.pyc

@@ -26,7 +26,8 @@ ARG SERVICE=consumer
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     test -d "./cmd/${SERVICE}" && \
-    go build -trimpath -ldflags="-s -w" -o /out/app "./cmd/${SERVICE}"
+    go build -trimpath -ldflags="-s -w" -o /out/app "./cmd/${SERVICE}" && \
+    go build -trimpath -ldflags="-s -w" -o /out/healthcheck ./cmd/healthcheck
 
 # --- Runtime stage -------------------------------------------------------
 FROM ${RUNTIME_IMAGE} AS runtime
@@ -35,6 +36,9 @@ WORKDIR /app
 
 # Single, predictable binary path for every service image.
 COPY --from=build /out/app /app/app
+# Static HTTP health probe shared by every image. The runtime is distroless, so
+# Compose healthchecks need a real binary rather than a shell or curl.
+COPY --from=build /out/healthcheck /app/healthcheck
 
 # Runtime configuration. Defaults mirror internal/config/config.go; override
 # any value at `docker run`/orchestrator time. Never bake secrets into layers.

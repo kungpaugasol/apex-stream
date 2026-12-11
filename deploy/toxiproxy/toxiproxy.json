@@ -1,0 +1,20 @@
+[
+  {
+    "name": "kafka",
+    "listen": "0.0.0.0:19092",
+    "upstream": "kafka:9092",
+    "enabled": true
+  },
+  {
+    "name": "redis",
+    "listen": "0.0.0.0:16379",
+    "upstream": "redis:6379",
+    "enabled": true
+  },
+  {
+    "name": "clickhouse",
+    "listen": "0.0.0.0:19000",
+    "upstream": "clickhouse:9000",
+    "enabled": true
+  }
+]

@@ -1,0 +1,3 @@
+# Bench summaries are generated artifacts; keep the directory itself tracked.
+*
+!.gitignore
